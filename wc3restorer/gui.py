@@ -530,6 +530,7 @@ class BaseTab(ctk.CTkFrame):
     def _show_history(self, var: ctk.StringVar, key: str) -> None:
         values = self.app.history(key)
         if not values:
+            self.app.show_toast("История путей для этого поля пока пуста.", "info")
             return
         dark = ctk.get_appearance_mode().lower() == "dark"
         menu = tk.Menu(
@@ -635,30 +636,33 @@ class BaseTab(ctk.CTkFrame):
     def _check_common(self) -> bool:
         map_path = Path(self.map_var.get().strip())
         if not map_path.is_file():
-            messagebox.showerror("Ошибка", "Выберите существующий файл карты .w3x или .w3m.")
+            self.app.report_error("Ошибка", "Выберите существующий файл карты .w3x или .w3m.")
             return False
         out_path = Path(self.out_var.get().strip())
         if not out_path.name:
-            messagebox.showerror("Ошибка", "Укажите путь к результату.")
+            self.app.report_error("Ошибка", "Укажите путь к результату.")
             return False
         try:
             if map_path.resolve() == out_path.resolve():
-                messagebox.showerror("Ошибка", "Путь результата совпадает с исходной картой. Выберите другой файл.")
+                self.app.report_error("Ошибка", "Путь результата совпадает с исходной картой. Выберите другой файл.")
                 return False
-        except OSError:
-            pass
+        except OSError as error:
+            self.app.append_log(f"Не удалось сравнить пути: {error}")
         dictionary = self.dictionary_var.get().strip()
         if dictionary and not Path(dictionary).is_file():
-            messagebox.showerror("Ошибка", "Файл словаря не найден.")
+            self.app.report_error("Ошибка", "Файл словаря не найден.")
             return False
         workdir = self.workdir_var.get().strip()
         if workdir and not Path(workdir).is_dir():
-            messagebox.showerror("Ошибка", "Рабочая папка не найдена.")
+            self.app.report_error("Ошибка", "Рабочая папка не найдена.")
             return False
         if out_path.exists() and self.app.setting_bool("confirm_overwrite") and not messagebox.askyesno(
             "Перезаписать?",
             f"Файл уже существует:\n{out_path}\n\nПерезаписать его?",
         ):
+            self.app.append_log("Операция отменена: файл результата не перезаписан.")
+            self.app.status.configure(text="Отменено")
+            self.app.show_toast("Операция отменена", "info")
             return False
         return True
 
@@ -755,13 +759,13 @@ class RestorerTab(BaseTab):
             return
         data = Path(self.data_var.get().strip())
         if not data.is_dir():
-            messagebox.showerror("Ошибка", "Для Restorer нужна папка SLK-данных игры.")
+            self.app.report_error("Ошибка", "Для Restorer нужна папка SLK-данных игры.")
             return
         names_path = self.names_var.get().strip()
         try:
             names = _load_names(names_path)
         except Exception as error:
-            messagebox.showerror("Ошибка JSON", str(error))
+            self.app.report_error("Ошибка JSON", str(error))
             return
         map_path = Path(self.map_var.get().strip())
         out_path = Path(self.out_var.get().strip())
@@ -1290,6 +1294,9 @@ class ToolkitApp(_Root):
         self._dnd_ready = False
         self._action_buttons: list[ctk.CTkButton] = []
         self._focus_rings: list[tuple[tk.Widget, object, object]] = []
+        self._toasts: list[ctk.CTkFrame] = []
+        self._poll_id = None
+        self._closing = False
         self._appearance_callback = self._refresh_focus_rings
         self._log_visible = True
         self.current_page = "Restorer"
@@ -1323,7 +1330,7 @@ class ToolkitApp(_Root):
             self._register_drop_targets()
 
         self.protocol("WM_DELETE_WINDOW", self._on_close)
-        self.after(100, self._poll)
+        self._poll_id = self.after(100, self._poll)
 
     def _build_sidebar(self) -> None:
         sidebar = ctk.CTkFrame(self, fg_color=COLORS["sidebar"], corner_radius=0, width=224)
@@ -1747,13 +1754,16 @@ class ToolkitApp(_Root):
             self._collect_settings()
             path = save_config(self.settings)
         except Exception as error:
-            self.append_log(f"Настройки не сохранены: {error}")
-            if show:
-                messagebox.showerror("Настройки", f"Не удалось сохранить настройки:\n{error}")
+            self.report_error(
+                "Настройки",
+                f"Не удалось сохранить настройки:\n{error}",
+                modal=show,
+            )
             return
         self.status.configure(text=f"Настройки сохранены: {path.name}")
+        self.append_log(f"Настройки сохранены: {CONFIG_PATH}")
         if show:
-            self.append_log(f"Настройки сохранены: {CONFIG_PATH}")
+            self.show_toast("Настройки сохранены", "success")
 
     def reset_geometry(self) -> None:
         self.settings.setdefault("gui", {})["geometry"] = ""
@@ -1771,6 +1781,7 @@ class ToolkitApp(_Root):
         self.save_settings(show=False)
         self.status.configure(text="История путей очищена")
         self.append_log("История путей очищена.")
+        self.show_toast("История путей очищена", "success")
 
     def _restore_geometry(self) -> None:
         geometry = str(self.settings.get("gui", {}).get("geometry") or "")
@@ -1816,7 +1827,8 @@ class ToolkitApp(_Root):
     def _on_drop(self, event, tab: BaseTab | None = None) -> None:
         try:
             paths = self.tk.splitlist(event.data)
-        except Exception:
+        except Exception as error:
+            self.append_log(f"Не удалось разобрать перетаскиваемые файлы: {error}")
             paths = [event.data]
         for path in paths:
             candidate = Path(path.strip("{}"))
@@ -1826,13 +1838,32 @@ class ToolkitApp(_Root):
                     target = self.tabs.get("Restorer")
                 if target:
                     target.set_map(str(candidate))
+                    self.append_log(f"Перетащена карта: {candidate}")
                 return
+        text = "Перетащите файл карты .w3x или .w3m."
+        self.append_log(f"Файл не принят: {text}")
+        self.show_toast(text, "warning")
 
     def _on_close(self) -> None:
         if self._busy and not messagebox.askyesno(
             "Идёт работа", "Операция ещё выполняется. Закрыть окно?"
         ):
             return
+        self._closing = True
+        if self._poll_id is not None:
+            try:
+                self.after_cancel(self._poll_id)
+            except tk.TclError:
+                pass
+            self._poll_id = None
+        for frame in list(self._toasts):
+            after_id = getattr(frame, "_toast_after", None)
+            if after_id is not None:
+                try:
+                    self.after_cancel(after_id)
+                except tk.TclError:
+                    pass
+        self._toasts.clear()
         try:
             ctk.AppearanceModeTracker.remove(self._appearance_callback)
         except Exception:
@@ -1851,17 +1882,149 @@ class ToolkitApp(_Root):
             pass
 
     def append_log(self, text: str) -> None:
-        self.log.configure(state="normal")
-        self.log.insert("end", text.rstrip() + "\n")
-        self.log.see("end")
-        self.log.configure(state="disabled")
-        self._update_log_placeholder()
+        if self._closing:
+            return
+        try:
+            self.log.configure(state="normal")
+            self.log.insert("end", text.rstrip() + "\n")
+            self.log.see("end")
+            self.log.configure(state="disabled")
+            self._update_log_placeholder()
+        except tk.TclError:
+            pass
 
     def clear_log(self) -> None:
-        self.log.configure(state="normal")
-        self.log.delete("1.0", "end")
-        self.log.configure(state="disabled")
-        self._update_log_placeholder()
+        try:
+            self.log.configure(state="normal")
+            self.log.delete("1.0", "end")
+            self.log.configure(state="disabled")
+            self._update_log_placeholder()
+        except tk.TclError:
+            pass
+
+    # --- тосты и ошибки ---
+
+    def _toast_color(self, kind: str):
+        return {
+            "error": COLORS["error"],
+            "success": COLORS["success"],
+            "warning": ("#8a6d00", "#d7ba7d"),
+            "info": COLORS["accent"],
+        }.get(kind, COLORS["accent"])
+
+    def _reposition_toasts(self) -> None:
+        y = 16
+        for frame in list(self._toasts):
+            try:
+                if not frame.winfo_exists():
+                    self._toasts.remove(frame)
+                    continue
+                frame.place_configure(relx=1.0, x=-16, y=y, anchor="ne")
+                y += max(frame.winfo_reqheight(), 34) + 8
+            except tk.TclError:
+                if frame in self._toasts:
+                    self._toasts.remove(frame)
+
+    def _dismiss_toast(self, frame) -> None:
+        if frame in self._toasts:
+            self._toasts.remove(frame)
+        after_id = getattr(frame, "_toast_after", None)
+        if after_id is not None:
+            try:
+                self.after_cancel(after_id)
+            except tk.TclError:
+                pass
+        try:
+            frame.destroy()
+        except tk.TclError:
+            pass
+        self._reposition_toasts()
+
+    def show_toast(self, text: str, kind: str = "info", duration: int | None = None) -> None:
+        if self._closing:
+            return
+        text = str(text).strip()
+        if not text:
+            return
+        try:
+            frame = ctk.CTkFrame(
+                self,
+                fg_color=COLORS["sidebar"],
+                border_width=1,
+                border_color=self._toast_color(kind),
+                corner_radius=4,
+            )
+            label = ctk.CTkLabel(
+                frame,
+                text=text,
+                anchor="w",
+                justify="left",
+                wraplength=360,
+                text_color=COLORS["text"],
+                font=_font(12),
+            )
+            label.grid(row=0, column=0, sticky="w", padx=(12, 4), pady=8)
+            close = ctk.CTkButton(
+                frame,
+                text="×",
+                command=lambda: self._dismiss_toast(frame),
+                width=24,
+                height=24,
+                corner_radius=2,
+                border_width=0,
+                fg_color="transparent",
+                hover_color=COLORS["button_hover"],
+                text_color=COLORS["button_text"],
+                font=_font(13),
+            )
+            close.grid(row=0, column=1, sticky="ne", padx=(0, 4), pady=4)
+            frame.grid_columnconfigure(0, weight=1)
+            frame.place(relx=1.0, x=-16, y=16, anchor="ne")
+            self._toasts.append(frame)
+            self.update_idletasks()
+            self._reposition_toasts()
+            if duration is None:
+                duration = 7000 if kind == "error" else 3500
+            frame._toast_after = self.after(duration, lambda: self._dismiss_toast(frame))
+        except tk.TclError:
+            pass
+
+    def report_error(
+        self,
+        title: str,
+        message,
+        details: str | None = None,
+        *,
+        modal: bool = True,
+    ) -> None:
+        """Показать ошибку в статусе, журнале, тосте и (по желанию) диалогом."""
+        text = str(message)
+        if self._closing:
+            return
+        try:
+            self.status.configure(text=f"Ошибка: {text}")
+        except tk.TclError:
+            pass
+        self.append_log(f"Ошибка ({title}): {text}" if title else f"Ошибка: {text}")
+        if details:
+            self.append_log(details.rstrip())
+        self._set_log_visible(True)
+        self.show_toast(text, "error", 7000)
+        if modal:
+            try:
+                messagebox.showerror(title, text)
+            except tk.TclError:
+                pass
+
+    def report_callback_exception(self, exc, val, tb) -> None:
+        details = "".join(traceback.format_exception(exc, val, tb))
+        try:
+            self.report_error("Ошибка интерфейса", f"{exc.__name__}: {val}", details)
+        except Exception:
+            try:
+                sys.stderr.write(details)
+            except Exception:
+                pass
 
     def _prepare_job(self, name: str) -> None:
         self._busy = True
@@ -1876,7 +2039,10 @@ class ToolkitApp(_Root):
 
     def start_job(self, name: str, runner) -> None:
         if self._busy:
-            messagebox.showinfo("Подождите", "Сейчас уже выполняется другая операция.")
+            text = "Сейчас уже выполняется другая операция."
+            self.append_log(f"{name}: {text}")
+            self.show_toast(text, "warning")
+            messagebox.showinfo("Подождите", text)
             return
         self._prepare_job(name)
         thread = threading.Thread(target=self._worker, args=(runner,), daemon=True)
@@ -1891,7 +2057,10 @@ class ToolkitApp(_Root):
 
     def start_maintenance(self, title: str, command, success_text: str) -> None:
         if self._busy:
-            messagebox.showinfo("Подождите", "Сейчас уже выполняется другая операция.")
+            text = "Сейчас уже выполняется другая операция."
+            self.append_log(f"{title}: {text}")
+            self.show_toast(text, "warning")
+            messagebox.showinfo("Подождите", text)
             return
         self._prepare_job(title)
         thread = threading.Thread(
@@ -1932,7 +2101,7 @@ class ToolkitApp(_Root):
     def run_integrity_check(self) -> None:
         script = _project_root() / "tools" / "integrity.py"
         if not script.is_file():
-            messagebox.showerror("Проверка целостности", f"Не найден файл проверки:\n{script}")
+            self.report_error("Проверка целостности", f"Не найден файл проверки:\n{script}")
             return
         self.start_maintenance(
             "Проверка целостности",
@@ -1943,7 +2112,7 @@ class ToolkitApp(_Root):
     def run_create_shortcut(self) -> None:
         batch = _project_root() / "Создать_ярлык.bat"
         if not batch.is_file():
-            messagebox.showerror("Создание ярлыка", f"Не найден файл:\n{batch}")
+            self.report_error("Создание ярлыка", f"Не найден файл:\n{batch}")
             return
         command = f'cmd /d /s /c ""{batch}" --no-pause"'
         self.start_maintenance(
@@ -1955,7 +2124,7 @@ class ToolkitApp(_Root):
     def run_install_dependencies(self) -> None:
         requirements = _project_root() / "requirements.txt"
         if not requirements.is_file():
-            messagebox.showerror("Зависимости", f"Не найден файл:\n{requirements}")
+            self.report_error("Зависимости", f"Не найден файл:\n{requirements}")
             return
         self.start_maintenance(
             "Установка зависимостей",
@@ -1972,6 +2141,9 @@ class ToolkitApp(_Root):
         )
 
     def _poll(self) -> None:
+        self._poll_id = None
+        if self._closing:
+            return
         try:
             while True:
                 kind, payload = self._queue.get_nowait()
@@ -1987,8 +2159,11 @@ class ToolkitApp(_Root):
                     self._fail(error, details)
         except queue.Empty:
             pass
-        if self.winfo_exists():
-            self.after(100, self._poll)
+        try:
+            if not self._closing and self.winfo_exists():
+                self._poll_id = self.after(100, self._poll)
+        except tk.TclError:
+            pass
 
     def _complete_job(self) -> None:
         self._busy = False
@@ -2008,9 +2183,11 @@ class ToolkitApp(_Root):
                 self.remember_path(f"{self.tabs[self.current_page].history_prefix}.out", str(output))
             if self.setting_bool("open_output_folder"):
                 self._open_folder(Path(output).parent)
+            self.show_toast(f"Готово: {Path(output).name}", "success")
         else:
             self.status.configure(text="Готово")
             self.append_log("Готово.")
+            self.show_toast("Готово", "success")
         for note in getattr(result, "notes", []) or []:
             self.append_log(f"Примечание: {note}")
 
@@ -2019,11 +2196,13 @@ class ToolkitApp(_Root):
         if code == 0:
             self.status.configure(text=success_text)
             self.append_log(success_text)
+            self.show_toast(success_text, "success")
             return
         message = f"Операция завершилась с кодом {code}."
         self.status.configure(text=message)
         self.append_log(message)
         self._set_log_visible(True)
+        self.show_toast(message, "error", 7000)
         messagebox.showerror("Обслуживание", message)
 
     def _open_folder(self, folder: Path) -> None:
@@ -2034,13 +2213,11 @@ class ToolkitApp(_Root):
             startfile(str(folder))
         except OSError as error:
             self.append_log(f"Не удалось открыть папку {folder}: {error}")
+            self.show_toast(f"Не удалось открыть папку: {error}", "error")
 
     def _fail(self, error: Exception, details: str) -> None:
         self._complete_job()
-        self.status.configure(text=f"Ошибка: {error}")
-        self.append_log(details)
-        self._set_log_visible(True)
-        messagebox.showerror("Ошибка", str(error))
+        self.report_error("Ошибка", str(error), details)
 
 
 def main() -> int:
