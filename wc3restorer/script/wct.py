@@ -29,6 +29,12 @@ def build_wct(blocks: list[str], comment: str = "", common: str = "") -> bytes:
     return bytes(out)
 
 
+def _decode_block(raw: bytes) -> str:
+    if raw.endswith(b"\0"):
+        raw = raw[:-1]
+    return raw.decode("utf-8", "replace")
+
+
 def parse_wct(data: bytes) -> tuple[str, str, list[str]]:
     """Читает WCT так же, как редактор: комментарий, общий скрипт, блоки триггеров."""
     if len(data) < 4 or int.from_bytes(data[:4], "little") != 1:
@@ -39,15 +45,19 @@ def parse_wct(data: bytes) -> tuple[str, str, list[str]]:
     offset = end + 1
     size = int.from_bytes(data[offset : offset + 4], "little")
     offset += 4
-    common = data[offset : offset + size].decode("utf-8", "replace") if size else ""
+    common = _decode_block(data[offset : offset + size]) if size else ""
     offset += size
+    count = int.from_bytes(data[offset : offset + 4], "little")
     offset += 4
     blocks: list[str] = []
-    while offset + 4 <= len(data):
+    for _ in range(count):
+        if offset + 4 > len(data):
+            break
         size = int.from_bytes(data[offset : offset + 4], "little")
         offset += 4
         if not size:
+            blocks.append("")
             continue
-        blocks.append(data[offset : offset + size].decode("utf-8", "replace"))
+        blocks.append(_decode_block(data[offset : offset + size]))
         offset += size
     return comment, common, blocks
