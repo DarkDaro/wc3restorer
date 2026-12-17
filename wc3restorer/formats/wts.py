@@ -15,11 +15,21 @@ class LocaleStrings:
     values: dict[int, str] = field(default_factory=dict)
     _by_text: dict[str, int] = field(default_factory=dict)
     _next: int = 1
+    encoding: str = ENCODING
 
     @classmethod
     def parse(cls, data: bytes) -> "LocaleStrings":
-        text = data.decode(ENCODING, "replace").lstrip("\ufeff")
-        result = cls()
+        if data.startswith(b"\xef\xbb\xbf"):
+            encoding = "utf-8-sig"
+            text = data.decode(encoding, "replace").lstrip("\ufeff")
+        else:
+            try:
+                text = data.decode("utf-8")
+                encoding = "utf-8"
+            except UnicodeDecodeError:
+                encoding = ENCODING
+                text = data.decode(encoding, "replace")
+        result = cls(encoding=encoding)
         lines = text.splitlines()
         index = 0
         while index < len(lines):
@@ -57,7 +67,7 @@ class LocaleStrings:
         chunks: list[str] = []
         for number in sorted(self.values):
             chunks.append(f"STRING {number}\n{{\n{self.values[number]}\n}}\n\n")
-        return "".join(chunks).encode(ENCODING, "replace")
+        return "".join(chunks).encode(self.encoding, "replace")
 
     def save(self, path) -> None:
         with open(path, "wb") as stream:
