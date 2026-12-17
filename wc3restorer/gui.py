@@ -84,6 +84,107 @@ PAGE_INFO = {
 _FONT_CACHE: dict[tuple[str, int, str], ctk.CTkFont] = {}
 
 
+class _Tooltip:
+    """Всплывающая подсказка рядом с виджетом при наведении."""
+
+    DELAY_MS = 350
+
+    def __init__(self, text: str):
+        self.text = text
+        self._widget = None
+        self._tip: tk.Toplevel | None = None
+        self._after_id = None
+
+    def attach(self, widget):
+        self._widget = widget
+        widget.bind("<Enter>", self._schedule, add="+")
+        widget.bind("<Leave>", self._hide, add="+")
+        widget.bind("<ButtonPress>", self._hide, add="+")
+        widget.bind("<Destroy>", self._on_destroy, add="+")
+        return widget
+
+    def _schedule(self, _event=None) -> None:
+        self._cancel()
+        widget = self._widget
+        if widget is None:
+            return
+        try:
+            if not widget.winfo_exists():
+                return
+            self._after_id = widget.after(self.DELAY_MS, self._show)
+        except tk.TclError:
+            pass
+
+    def _cancel(self) -> None:
+        if self._after_id is not None and self._widget is not None:
+            try:
+                self._widget.after_cancel(self._after_id)
+            except tk.TclError:
+                pass
+        self._after_id = None
+
+    def _show(self) -> None:
+        self._after_id = None
+        if self._tip is not None or self._widget is None:
+            return
+        widget = self._widget
+        try:
+            if not widget.winfo_exists():
+                return
+            x = widget.winfo_rootx() + 8
+            y = widget.winfo_rooty() + widget.winfo_height() + 6
+            tip = tk.Toplevel(widget)
+            tip.wm_overrideredirect(True)
+            try:
+                tip.attributes("-topmost", True)
+            except tk.TclError:
+                pass
+            tip.configure(bg=_resolve_color(COLORS["border"]))
+            label = tk.Label(
+                tip,
+                text=self.text,
+                justify="left",
+                wraplength=340,
+                bg=_resolve_color(COLORS["sidebar"]),
+                fg=_resolve_color(COLORS["text"]),
+                font=("Segoe UI", 9),
+                padx=8,
+                pady=5,
+            )
+            label.pack(padx=1, pady=1)
+            tip.update_idletasks()
+            width = tip.winfo_reqwidth()
+            height = tip.winfo_reqheight()
+            screen_w = widget.winfo_screenwidth()
+            screen_h = widget.winfo_screenheight()
+            x = max(4, min(x, screen_w - width - 4))
+            if y + height > screen_h - 4:
+                y = max(4, widget.winfo_rooty() - height - 6)
+            tip.geometry(f"+{x}+{y}")
+            self._tip = tip
+        except tk.TclError:
+            self._tip = None
+
+    def _hide(self, _event=None) -> None:
+        self._cancel()
+        if self._tip is not None:
+            try:
+                self._tip.destroy()
+            except tk.TclError:
+                pass
+            self._tip = None
+
+    def _on_destroy(self, event) -> None:
+        if event.widget is self._widget:
+            self._hide()
+
+
+def _tip(widget, text: str):
+    if text:
+        widget._tooltip = _Tooltip(text).attach(widget)
+    return widget
+
+
 def _font(size: int = 13, weight: str = "normal", family: str = "Segoe UI") -> ctk.CTkFont:
     key = (family, size, weight)
     if key not in _FONT_CACHE:
@@ -104,6 +205,7 @@ def _button(
     width: int = 100,
     height: int = 32,
     font=None,
+    tooltip: str | None = None,
 ) -> ctk.CTkButton:
     normal_fg = COLORS["accent"] if primary else COLORS["button"]
     normal_hover = COLORS["accent_hover"] if primary else COLORS["button_hover"]
@@ -123,6 +225,8 @@ def _button(
     )
     button._normal_fg_color = normal_fg
     button._normal_hover_color = normal_hover
+    if tooltip:
+        _tip(button, tooltip)
     return button
 
 
@@ -365,6 +469,13 @@ class BaseTab(ctk.CTkFrame):
         )
         entry.grid(row=self.row, column=1, sticky="ew", padx=(0, 6), pady=4)
         self._bind_editing(entry)
+        hints = {
+            "map": "Путь к исходной карте .w3x или .w3m. Файл читается только для чтения.",
+            "save": "Путь, куда сохранить готовую карту. Исходная карта не перезаписывается.",
+            "dir": "Папка для распакованных файлов. Если поле пустое, используется временная папка.",
+            "open": "Файл списка имён MPQ (listfile) или JSON с соответствиями имён.",
+        }
+        _tip(entry, hints.get(kind, "Путь к файлу или папке. Можно перетащить карту .w3x/.w3m в поле карты."))
         key = history_key or f"{self.history_prefix}.{kind}"
 
         def browse() -> None:
@@ -376,13 +487,34 @@ class BaseTab(ctk.CTkFrame):
         def clear_value() -> None:
             var.set("")
 
-        button = _button(self.body, "Обзор…", browse, width=84, height=32)
+        button = _button(
+            self.body,
+            "Обзор…",
+            browse,
+            width=84,
+            height=32,
+            tooltip="Открыть диалог выбора файла или папки для этого поля.",
+        )
         button.grid(row=self.row, column=2, sticky="e", padx=(0, 6), pady=4)
         self.app.register_focusable(button, action=browse, parent_bg=COLORS["window"])
-        history = _button(self.body, "▼", show_history, width=32, height=32)
+        history = _button(
+            self.body,
+            "▼",
+            show_history,
+            width=32,
+            height=32,
+            tooltip="Показать недавние пути для этого поля.",
+        )
         history.grid(row=self.row, column=3, sticky="e", padx=(0, 6), pady=4)
         self.app.register_focusable(history, action=show_history, parent_bg=COLORS["window"])
-        clear = _button(self.body, "×", clear_value, width=32, height=32)
+        clear = _button(
+            self.body,
+            "×",
+            clear_value,
+            width=32,
+            height=32,
+            tooltip="Очистить поле.",
+        )
         clear.grid(row=self.row, column=4, sticky="e", padx=(0, 4), pady=4)
         self.app.register_focusable(clear, action=clear_value, parent_bg=COLORS["window"])
         entry.bind("<FocusOut>", lambda _event: self._remember(var, key))
@@ -421,7 +553,9 @@ class BaseTab(ctk.CTkFrame):
         finally:
             menu.grab_release()
 
-    def _add_checkbox(self, key: str, text: str, default: bool = False) -> None:
+    def _add_checkbox(
+        self, key: str, text: str, default: bool = False, tooltip: str = ""
+    ) -> None:
         var = ctk.BooleanVar(value=default)
         self.options[key] = var
         box = ctk.CTkCheckBox(
@@ -440,6 +574,8 @@ class BaseTab(ctk.CTkFrame):
             checkbox_height=20,
         )
         box.grid(row=self.row, column=1, columnspan=4, sticky="w", padx=6, pady=4)
+        if tooltip:
+            _tip(box, tooltip)
         self.app.register_focusable(box, action=box.toggle, parent_bg=COLORS["window"])
         self.row += 1
 
@@ -570,9 +706,21 @@ class RestorerTab(BaseTab):
         self._add_path_row("Папка SLK", self.data_var, "dir", "restorer.data")
         self._add_path_row("JSON имён", self.names_var, "open", "restorer.names")
         self._add_section("Параметры восстановления")
-        self._add_checkbox("script", "Восстанавливать скрипт в WTG/WCT")
-        self._add_checkbox("split_functions", "Разбивать функции на отдельные триггеры")
-        self._add_checkbox("no_rename", "Не переименовывать функции и переменные")
+        self._add_checkbox(
+            "script",
+            "Восстанавливать скрипт в WTG/WCT",
+            tooltip="Разобрать war3map.j и пересобрать war3map.wtg и war3map.wct. Без этого файлы триггеров остаются как в исходной карте.",
+        )
+        self._add_checkbox(
+            "split_functions",
+            "Разбивать функции на отдельные триггеры",
+            tooltip="Каждая функция станет отдельным script-триггером. Дольше и больше блоков в WTG/WCT.",
+        )
+        self._add_checkbox(
+            "no_rename",
+            "Не переименовывать функции и переменные",
+            tooltip="Оставить исходные имена функций и переменных в восстановленном скрипте.",
+        )
         self._add_run_button()
 
     def apply_state(self, state: dict) -> None:
@@ -595,6 +743,7 @@ class RestorerTab(BaseTab):
             height=38,
             width=220,
             font=_font(13, "bold"),
+            tooltip="Проверить поля и запустить восстановление карты. Исходная карта не изменяется.",
         )
         button.grid(row=self.row, column=0, columnspan=5, sticky="ew", padx=4, pady=(22, 8))
         self.app.register_action_button(button)
@@ -646,18 +795,67 @@ class DeprotectorTab(BaseTab):
     def __init__(self, master, app: "ToolkitApp"):
         super().__init__(master, app)
         self._add_section("Параметры депротекции")
-        self._add_checkbox("no_inline", "Не встраивать функции (для больших карт)", True)
-        self._add_checkbox("no_scan", "Не сканировать модели и ассеты")
-        self._add_checkbox("keep_als", "Оставить (attributes)/(listfile)/(signature)")
-        self._add_checkbox("no_patch_w3i", "Не править последний 0xFF в w3i")
-        self._add_checkbox("no_imp", "Не пересобирать war3map.imp")
-        self._add_checkbox("no_script", "Не пересобирать WTG/WCT")
-        self._add_checkbox("rename_reserved", "Переименовать reserved-функции")
-        self._add_checkbox("rename_globals", "Переименовать глобалы в typeNN")
-        self._add_checkbox("no_indent", "Не форматировать отступы в WCT")
-        self._add_checkbox("no_doo", "Не пересобирать war3mapUnits.doo")
-        self._add_checkbox("no_dummy_doo", "Не создавать пустой doo без позиций")
-        self._add_checkbox("listfile", "Добавить (listfile) в архив")
+        self._add_checkbox(
+            "no_inline",
+            "Не встраивать функции (для больших карт)",
+            True,
+            tooltip="Не встраивать короткие функции в места вызова. Включено по умолчанию для больших карт.",
+        )
+        self._add_checkbox(
+            "no_scan",
+            "Не сканировать модели и ассеты",
+            tooltip="Не сканировать модели и ассеты для восстановления имён файлов MPQ.",
+        )
+        self._add_checkbox(
+            "keep_als",
+            "Оставить (attributes)/(listfile)/(signature)",
+            tooltip="Не убирать служебные файлы (attributes), (listfile) и (signature) из результата.",
+        )
+        self._add_checkbox(
+            "no_patch_w3i",
+            "Не править последний 0xFF в w3i",
+            tooltip="Не заменять завершающий маркер 0xFF в war3map.w3i.",
+        )
+        self._add_checkbox(
+            "no_imp",
+            "Не пересобирать war3map.imp",
+            tooltip="Не пересобирать war3map.imp по фактическому составу карты.",
+        )
+        self._add_checkbox(
+            "no_script",
+            "Не пересобирать WTG/WCT",
+            tooltip="Не пересобирать war3map.wtg и war3map.wct из скрипта.",
+        )
+        self._add_checkbox(
+            "rename_reserved",
+            "Переименовать reserved-функции",
+            tooltip="Переименовать служебные функции, чтобы избежать конфликтов имён.",
+        )
+        self._add_checkbox(
+            "rename_globals",
+            "Переименовать глобалы в typeNN",
+            tooltip="Переименовать глобальные переменные в имена вида typeNN.",
+        )
+        self._add_checkbox(
+            "no_indent",
+            "Не форматировать отступы в WCT",
+            tooltip="Не добавлять отступы в текст скрипта в war3map.wct.",
+        )
+        self._add_checkbox(
+            "no_doo",
+            "Не пересобирать war3mapUnits.doo",
+            tooltip="Не пересобирать war3mapUnits.doo из стартовых позиций скрипта.",
+        )
+        self._add_checkbox(
+            "no_dummy_doo",
+            "Не создавать пустой doo без позиций",
+            tooltip="Не создавать пустой war3mapUnits.doo, если стартовых позиций нет.",
+        )
+        self._add_checkbox(
+            "listfile",
+            "Добавить (listfile) в архив",
+            tooltip="Добавить служебный файл (listfile) в собранный архив MPQ.",
+        )
         self._add_run_button()
 
     def _add_run_button(self) -> None:
@@ -669,6 +867,7 @@ class DeprotectorTab(BaseTab):
             height=38,
             width=220,
             font=_font(13, "bold"),
+            tooltip="Проверить поля и запустить депротекцию карты по схеме X-deprotect.",
         )
         button.grid(row=self.row, column=0, columnspan=5, sticky="ew", padx=4, pady=(22, 8))
         self.app.register_action_button(button)
@@ -845,6 +1044,7 @@ class SettingsTab(ctk.CTkFrame):
             dropdown_font=_font(13),
         )
         self.theme_box.pack(padx=1, pady=1)
+        _tip(self.theme_box, "Выберите тему оформления: тёмная, светлая или как в Windows.")
         self.app.register_focusable(
             self.theme_box,
             action=lambda: self._cycle_theme(1),
@@ -940,6 +1140,7 @@ class SettingsTab(ctk.CTkFrame):
             self._row_label(title, description)
             box = self._check(variable, command)
             box.grid(row=self.row, column=1, sticky="e", pady=8, padx=(0, 4))
+            _tip(box, f"{title}. {description}")
             self.app.register_focusable(box, action=box.toggle, parent_bg=COLORS["window"])
             self.checkboxes[key] = box
             self.row += 1
@@ -971,7 +1172,14 @@ class SettingsTab(ctk.CTkFrame):
         ]
         for title, description, button_text, command in actions:
             self._row_label(title, description)
-            button = _button(self.body, button_text, command, width=200, height=32)
+            button = _button(
+                self.body,
+                button_text,
+                command,
+                width=200,
+                height=32,
+                tooltip=f"{title}: {description}",
+            )
             button.grid(row=self.row, column=1, sticky="e", pady=8)
             self.app.register_action_button(button)
             self.app.register_focusable(button, action=command, parent_bg=COLORS["window"])
@@ -1003,6 +1211,7 @@ class SettingsTab(ctk.CTkFrame):
             primary=True,
             width=200,
             height=32,
+            tooltip="Записать текущие настройки в файл конфигурации. Работает и Ctrl+S.",
         )
         save_button.grid(row=self.row, column=1, sticky="e", pady=8)
         self.app.register_focusable(save_button, action=self.app.save_settings, parent_bg=COLORS["window"])
@@ -1015,6 +1224,7 @@ class SettingsTab(ctk.CTkFrame):
             self.app.reset_geometry,
             width=200,
             height=32,
+            tooltip="Вернуть окну размер 1180x800 и положение по умолчанию.",
         )
         reset_geometry.grid(row=self.row, column=1, sticky="e", pady=8)
         self.app.register_focusable(reset_geometry, action=self.app.reset_geometry, parent_bg=COLORS["window"])
@@ -1027,6 +1237,7 @@ class SettingsTab(ctk.CTkFrame):
             self.app.clear_path_history,
             width=200,
             height=32,
+            tooltip="Удалить сохранённые недавние пути из выпадающих списков полей.",
         )
         clear_history.grid(row=self.row, column=1, sticky="e", pady=8)
         self.app.register_focusable(clear_history, action=self.app.clear_path_history, parent_bg=COLORS["window"])
@@ -1163,6 +1374,8 @@ class ToolkitApp(_Root):
                 font=_font(13),
             )
             button.grid(row=index, column=0, sticky="ew")
+            page_title, page_subtitle = PAGE_INFO.get(name, (name, ""))
+            _tip(button, f"{page_title}: {page_subtitle} (Ctrl+{index + 1})")
             self.register_focusable(
                 button,
                 action=lambda page=name: self._goto_tab(page),
@@ -1219,7 +1432,14 @@ class ToolkitApp(_Root):
             font=_font(12),
         )
         self.page_subtitle.grid(row=1, column=0, sticky="w", pady=(2, 0))
-        save_button = _button(header, "Сохранить", self.save_settings, width=104, height=30)
+        save_button = _button(
+            header,
+            "Сохранить",
+            self.save_settings,
+            width=104,
+            height=30,
+            tooltip="Сохранить текущие настройки и пути в файл конфигурации (Ctrl+S).",
+        )
         save_button.grid(row=0, column=1, rowspan=2, sticky="e")
         self.register_focusable(save_button, action=self.save_settings, parent_bg=COLORS["window"])
 
@@ -1276,6 +1496,7 @@ class ToolkitApp(_Root):
             font=_font(12),
         )
         self.clear_button.grid(row=0, column=1, sticky="e", padx=(0, 4))
+        _tip(self.clear_button, "Очистить текст журнала. Настройки и файлы это не затрагивает.")
         self.register_focusable(self.clear_button, action=self.clear_log, parent_bg=COLORS["panel_header"])
         self.hide_panel_button = ctk.CTkButton(
             panel_header,
@@ -1291,6 +1512,7 @@ class ToolkitApp(_Root):
             font=_font(12),
         )
         self.hide_panel_button.grid(row=0, column=2, sticky="e")
+        _tip(self.hide_panel_button, "Скрыть панель журнала. Вернуть её можно кнопкой в статус-баре.")
         self.register_focusable(self.hide_panel_button, action=self.hide_log_panel, parent_bg=COLORS["panel_header"])
 
         self.log = ctk.CTkTextbox(
@@ -1359,6 +1581,7 @@ class ToolkitApp(_Root):
             font=_font(12),
         )
         self.log_toggle_button.grid(row=0, column=2, sticky="e", padx=(0, 8), pady=1)
+        _tip(self.log_toggle_button, "Показать или скрыть панель журнала операций.")
         self.register_focusable(
             self.log_toggle_button,
             action=self.toggle_log_panel,
