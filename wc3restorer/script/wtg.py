@@ -36,7 +36,7 @@ def build_wtg(
     triggers: list[Trigger],
     category: str = "MapScript",
     variables: list[Variable] | None = None,
-    unknown: int = 0,
+    unknown: int = 2,
     category_id: int = 0,
 ) -> bytes:
     variables = variables or []
