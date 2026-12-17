@@ -24,17 +24,7 @@ def read_uint(data: bytes, offset: int) -> tuple[int, int]:
 
 
 def read_real(data: bytes, offset: int) -> tuple[float, int]:
-    b0, b1, b2, b3 = data[offset : offset + 4]
-    base = 2.0 * math.pow(4.0, (b3 - 192) if b3 >= 128 else (b3 - 64))
-    value = b0 * base / 8388608.0 + b1 * base / 32768.0
-    if b2 > 128:
-        value += base + (b2 - 128) * base / 64.0
-    else:
-        value += b2 * base / 128.0
-    value += base
-    if b3 >= 128:
-        value = -value
-    return round(value, 2), offset + 4
+    return struct.unpack_from("<f", data, offset)[0], offset + 4
 
 
 def read_code(data: bytes, offset: int) -> tuple[str, int]:
@@ -65,30 +55,7 @@ def encode_bool(value: bool) -> bytes:
 
 
 def encode_real(value: float) -> bytes:
-    """Кодирование по ValueToWE(double) из оригинала."""
-    result = bytearray(4)
-    number = abs(value)
-    exponent = 60
-    while 2.0 * math.pow(4.0, exponent - 64) <= number:
-        exponent += 1
-    exponent -= 1
-    base = 2.0 * math.pow(4.0, exponent - 64)
-    number -= base
-    if number <= base:
-        result[2] = int(number / (base / 128.0)) & 0xFF
-        number -= result[2] * (base / 128.0)
-    else:
-        number -= base
-        result[2] = int(number / (base / 64.0)) & 0xFF
-        number -= result[2] * (base / 64.0)
-        result[2] = (result[2] + 128) & 0xFF
-    result[1] = int(number / (base / 32768.0)) & 0xFF
-    number -= result[1] * (base / 32768.0)
-    result[0] = int(number / (base / 8388608.0)) & 0xFF
-    if value < 0:
-        exponent += 128
-    result[3] = exponent & 0xFF
-    return bytes(result)
+    return struct.pack("<f", float(value))
 
 
 def encode_string(value: str) -> bytes:
