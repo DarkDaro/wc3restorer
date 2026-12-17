@@ -1307,6 +1307,17 @@ class ToolkitApp(_Root):
         )
         self.log.grid(row=2, column=0, columnspan=2, sticky="ew")
         self.log.configure(state="disabled")
+        self.log_placeholder = ctk.CTkLabel(
+            self.log,
+            text="Журнал пуст. Запустите Restorer или Deprotector.",
+            anchor="w",
+            fg_color=COLORS["log"],
+            text_color=COLORS["muted"],
+            corner_radius=0,
+            font=_mono(12),
+        )
+        self.log_placeholder.bind("<Button-1>", lambda _event: self.log._textbox.focus_set())
+        self._update_log_placeholder()
 
     def _build_statusbar(self) -> None:
         statusbar = ctk.CTkFrame(self, fg_color=COLORS["status"], corner_radius=0, height=28)
@@ -1606,16 +1617,28 @@ class ToolkitApp(_Root):
         self.save_settings(show=False)
         self.destroy()
 
+    def _update_log_placeholder(self) -> None:
+        try:
+            empty = not self.log.get("1.0", "end").strip()
+            if empty:
+                self.log_placeholder.place(x=12, y=8)
+            else:
+                self.log_placeholder.place_forget()
+        except tk.TclError:
+            pass
+
     def append_log(self, text: str) -> None:
         self.log.configure(state="normal")
         self.log.insert("end", text.rstrip() + "\n")
         self.log.see("end")
         self.log.configure(state="disabled")
+        self._update_log_placeholder()
 
     def clear_log(self) -> None:
         self.log.configure(state="normal")
         self.log.delete("1.0", "end")
         self.log.configure(state="disabled")
+        self._update_log_placeholder()
 
     def _prepare_job(self, name: str) -> None:
         self._busy = True
