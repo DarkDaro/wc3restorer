@@ -49,6 +49,7 @@ COLORS = {
     "button_text": ("#333333", "#cccccc"),
     "nav_active": ("#e4e6f1", "#37373d"),
     "nav_hover": ("#e8e8e8", "#2a2d2e"),
+    "focus": ("#005fb8", "#4daafc"),
     "status": ("#0066b8", "#0066b8"),
     "status_text": ("#ffffff", "#ffffff"),
     "status_hover": ("#1a74c7", "#1a74c7"),
@@ -115,6 +116,38 @@ def _button(
         text_color=COLORS["accent_text"] if primary else COLORS["button_text"],
         font=font or _font(13),
     )
+
+
+def _resolve_color(color) -> str:
+    if isinstance(color, tuple):
+        return color[0] if ctk.get_appearance_mode().lower() == "light" else color[1]
+    return color
+
+
+def _drop_from_tab(widget) -> None:
+    for child in widget.winfo_children():
+        try:
+            child.configure(takefocus=0)
+        except Exception:
+            pass
+        _drop_from_tab(child)
+
+
+def _bind_activation(widget, action, keys=("<Return>", "<space>")) -> None:
+    tk.Frame.configure(widget, takefocus=1)
+    _drop_from_tab(widget)
+
+    def handler(_event=None):
+        try:
+            state = str(widget.cget("state")).lower()
+        except Exception:
+            state = "normal"
+        if state != "disabled":
+            action()
+        return "break"
+
+    for sequence in keys:
+        tk.Misc.bind(widget, sequence, handler, add="+")
 
 
 def _project_root() -> Path:
@@ -291,6 +324,16 @@ class BaseTab(ctk.CTkFrame):
         target.bind("<Control-V>", lambda _event: self._paste(entry))
         target.bind("<Control-x>", lambda _event: self._cut(entry))
         target.bind("<Control-X>", lambda _event: self._cut(entry))
+        target.bind(
+            "<FocusIn>",
+            lambda _event: entry.configure(border_color=COLORS["focus"]),
+            add="+",
+        )
+        target.bind(
+            "<FocusOut>",
+            lambda _event: entry.configure(border_color=COLORS["input_border"]),
+            add="+",
+        )
 
     def _add_path_row(
         self,
@@ -314,31 +357,26 @@ class BaseTab(ctk.CTkFrame):
         )
         entry.grid(row=self.row, column=1, sticky="ew", padx=(0, 6), pady=4)
         self._bind_editing(entry)
-        button = _button(
-            self.body,
-            "Обзор…",
-            lambda: self._browse(var, kind, key),
-            width=84,
-            height=32,
-        )
-        button.grid(row=self.row, column=2, sticky="e", padx=(0, 6), pady=4)
         key = history_key or f"{self.history_prefix}.{kind}"
-        history = _button(
-            self.body,
-            "▼",
-            lambda: self._show_history(var, key),
-            width=32,
-            height=32,
-        )
+
+        def browse() -> None:
+            self._browse(var, kind, key)
+
+        def show_history() -> None:
+            self._show_history(var, key)
+
+        def clear_value() -> None:
+            var.set("")
+
+        button = _button(self.body, "Обзор…", browse, width=84, height=32)
+        button.grid(row=self.row, column=2, sticky="e", padx=(0, 6), pady=4)
+        self.app.register_focusable(button, action=browse, parent_bg=COLORS["window"])
+        history = _button(self.body, "▼", show_history, width=32, height=32)
         history.grid(row=self.row, column=3, sticky="e", padx=(0, 6), pady=4)
-        clear = _button(
-            self.body,
-            "×",
-            lambda: var.set(""),
-            width=32,
-            height=32,
-        )
+        self.app.register_focusable(history, action=show_history, parent_bg=COLORS["window"])
+        clear = _button(self.body, "×", clear_value, width=32, height=32)
         clear.grid(row=self.row, column=4, sticky="e", padx=(0, 4), pady=4)
+        self.app.register_focusable(clear, action=clear_value, parent_bg=COLORS["window"])
         entry.bind("<FocusOut>", lambda _event: self._remember(var, key))
         entry.bind("<Return>", lambda _event: self._remember(var, key))
         self.row += 1
@@ -394,6 +432,7 @@ class BaseTab(ctk.CTkFrame):
             checkbox_height=20,
         )
         box.grid(row=self.row, column=1, columnspan=4, sticky="w", padx=6, pady=4)
+        self.app.register_focusable(box, action=box.toggle, parent_bg=COLORS["window"])
         self.row += 1
 
     def _build_common(self) -> None:
@@ -551,6 +590,7 @@ class RestorerTab(BaseTab):
         )
         button.grid(row=self.row, column=0, columnspan=5, sticky="ew", padx=4, pady=(22, 8))
         self.app.register_action_button(button)
+        self.app.register_focusable(button, action=self.run, parent_bg=COLORS["window"])
         self.row += 1
 
     def run(self) -> None:
@@ -624,6 +664,7 @@ class DeprotectorTab(BaseTab):
         )
         button.grid(row=self.row, column=0, columnspan=5, sticky="ew", padx=4, pady=(22, 8))
         self.app.register_action_button(button)
+        self.app.register_focusable(button, action=self.run, parent_bg=COLORS["window"])
         self.row += 1
 
     def run(self) -> None:
@@ -776,6 +817,7 @@ class SettingsTab(ctk.CTkFrame):
             border_width=0,
         )
         theme_frame.grid(row=self.row, column=1, sticky="e", pady=8)
+        self.theme_frame = theme_frame
         self.theme_box = ctk.CTkOptionMenu(
             theme_frame,
             values=list(THEME_LABELS.values()),
@@ -795,7 +837,64 @@ class SettingsTab(ctk.CTkFrame):
             dropdown_font=_font(13),
         )
         self.theme_box.pack(padx=1, pady=1)
+        self.app.register_focusable(
+            self.theme_box,
+            action=lambda: self._cycle_theme(1),
+            keys=("<Return>", "<space>", "<Down>", "<Right>"),
+        )
+        for sequence, step in (("<Up>", -1), ("<Left>", -1)):
+            tk.Misc.bind(
+                self.theme_box,
+                sequence,
+                lambda _event, value=step: (self._cycle_theme(value), "break")[1],
+                add="+",
+            )
+        tk.Misc.bind(
+            self.theme_box,
+            "<FocusIn>",
+            lambda _event: theme_frame.configure(fg_color=COLORS["focus"]),
+            add="+",
+        )
+        tk.Misc.bind(
+            self.theme_box,
+            "<FocusOut>",
+            lambda _event: theme_frame.configure(fg_color=COLORS["input_border"]),
+            add="+",
+        )
         self.row += 1
+
+    def _cycle_theme(self, step: int) -> str:
+        values = [THEME_LABELS[code] for code in ("dark", "light", "system")]
+        try:
+            index = values.index(self.theme_var.get())
+        except ValueError:
+            index = 0
+        box_path = str(self.theme_box._w)
+        focus = self.focus_get()
+        had_focus = focus is not None and (
+            str(focus) == box_path or str(focus).startswith(box_path + ".")
+        )
+        self.theme_box._dropdown_callback(values[(index + step) % len(values)])
+        if had_focus:
+            self._theme_focus_token = getattr(self, "_theme_focus_token", 0) + 1
+            token = self._theme_focus_token
+            self.after(20, lambda: self._restore_theme_focus(token, 30))
+        return "break"
+
+    def _restore_theme_focus(self, token: int, attempts: int) -> None:
+        if token != getattr(self, "_theme_focus_token", 0):
+            return
+        box = self.theme_box
+        try:
+            if not box.winfo_exists() or self.app.current_page != "Настройки":
+                return
+            if box.winfo_ismapped() and box.winfo_viewable():
+                self.tk.call("focus", "-force", box._w)
+                return
+        except tk.TclError:
+            return
+        if attempts > 0:
+            self.after(20, lambda: self._restore_theme_focus(token, attempts - 1))
 
     def _build_behavior(self) -> None:
         self._add_section("Поведение")
@@ -833,6 +932,7 @@ class SettingsTab(ctk.CTkFrame):
             self._row_label(title, description)
             box = self._check(variable, command)
             box.grid(row=self.row, column=1, sticky="e", pady=8, padx=(0, 4))
+            self.app.register_focusable(box, action=box.toggle, parent_bg=COLORS["window"])
             self.checkboxes[key] = box
             self.row += 1
 
@@ -866,6 +966,7 @@ class SettingsTab(ctk.CTkFrame):
             button = _button(self.body, button_text, command, width=200, height=32)
             button.grid(row=self.row, column=1, sticky="e", pady=8)
             self.app.register_action_button(button)
+            self.app.register_focusable(button, action=command, parent_bg=COLORS["window"])
             self.row += 1
 
     def _build_config(self) -> None:
@@ -896,6 +997,7 @@ class SettingsTab(ctk.CTkFrame):
             height=32,
         )
         save_button.grid(row=self.row, column=1, sticky="e", pady=8)
+        self.app.register_focusable(save_button, action=self.app.save_settings, parent_bg=COLORS["window"])
         self.row += 1
 
         self._row_label("Положение окна", "Возвращает размер и позицию по умолчанию.")
@@ -907,6 +1009,7 @@ class SettingsTab(ctk.CTkFrame):
             height=32,
         )
         reset_geometry.grid(row=self.row, column=1, sticky="e", pady=8)
+        self.app.register_focusable(reset_geometry, action=self.app.reset_geometry, parent_bg=COLORS["window"])
         self.row += 1
 
         self._row_label("История путей", "Удаляет сохранённые пути в выпадающих списках полей.")
@@ -918,6 +1021,7 @@ class SettingsTab(ctk.CTkFrame):
             height=32,
         )
         clear_history.grid(row=self.row, column=1, sticky="e", pady=8)
+        self.app.register_focusable(clear_history, action=self.app.clear_path_history, parent_bg=COLORS["window"])
         self.row += 1
 
     def apply_state(self, gui: dict) -> None:
@@ -966,6 +1070,8 @@ class ToolkitApp(_Root):
         self._last_output: Path | None = None
         self._dnd_ready = False
         self._action_buttons: list[ctk.CTkButton] = []
+        self._focus_rings: list[tuple[tk.Widget, object, object]] = []
+        self._appearance_callback = self._refresh_focus_rings
         self._log_visible = True
         self.current_page = "Restorer"
 
@@ -980,6 +1086,8 @@ class ToolkitApp(_Root):
 
         self._apply_settings()
         self._restore_geometry()
+        ctk.AppearanceModeTracker.add(self._appearance_callback, self)
+        self._refresh_focus_rings()
         self.bind_all("<Control-s>", lambda _event: self.save_settings())
         self.bind_all("<Control-Key-1>", lambda _event: self._goto_tab("Restorer"))
         self.bind_all("<Control-Key-2>", lambda _event: self._goto_tab("Deprotector"))
@@ -1047,6 +1155,11 @@ class ToolkitApp(_Root):
                 font=_font(13),
             )
             button.grid(row=index, column=0, sticky="ew")
+            self.register_focusable(
+                button,
+                action=lambda page=name: self._goto_tab(page),
+                parent_bg=COLORS["sidebar"],
+            )
             self.nav_buttons[name] = button
 
         footer = ctk.CTkFrame(sidebar, fg_color="transparent", corner_radius=0)
@@ -1100,6 +1213,7 @@ class ToolkitApp(_Root):
         self.page_subtitle.grid(row=1, column=0, sticky="w", pady=(2, 0))
         save_button = _button(header, "Сохранить", self.save_settings, width=104, height=30)
         save_button.grid(row=0, column=1, rowspan=2, sticky="e")
+        self.register_focusable(save_button, action=self.save_settings, parent_bg=COLORS["window"])
 
         content = ctk.CTkFrame(main, fg_color="transparent", corner_radius=0)
         content.grid(row=1, column=0, sticky="nsew", padx=24, pady=(0, 10))
@@ -1154,6 +1268,7 @@ class ToolkitApp(_Root):
             font=_font(12),
         )
         self.clear_button.grid(row=0, column=1, sticky="e", padx=(0, 4))
+        self.register_focusable(self.clear_button, action=self.clear_log, parent_bg=COLORS["panel_header"])
         self.hide_panel_button = ctk.CTkButton(
             panel_header,
             text="Скрыть",
@@ -1168,6 +1283,7 @@ class ToolkitApp(_Root):
             font=_font(12),
         )
         self.hide_panel_button.grid(row=0, column=2, sticky="e")
+        self.register_focusable(self.hide_panel_button, action=self.hide_log_panel, parent_bg=COLORS["panel_header"])
 
         self.log = ctk.CTkTextbox(
             panel,
@@ -1223,16 +1339,58 @@ class ToolkitApp(_Root):
             text_color=COLORS["status_text"],
             font=_font(12),
         )
-        self.log_toggle_button.grid(row=0, column=2, sticky="e", padx=(0, 8), pady=3)
+        self.log_toggle_button.grid(row=0, column=2, sticky="e", padx=(0, 8), pady=1)
+        self.register_focusable(
+            self.log_toggle_button,
+            action=self.toggle_log_panel,
+            parent_bg=COLORS["status"],
+            focus_color=COLORS["status_text"],
+        )
 
     def register_action_button(self, button: ctk.CTkButton) -> None:
         self._action_buttons.append(button)
+
+    def register_focusable(
+        self,
+        widget,
+        *,
+        action,
+        keys=("<Return>", "<space>"),
+        parent_bg=None,
+        focus_color=None,
+    ) -> None:
+        _bind_activation(widget, action, keys=keys)
+        if parent_bg is not None:
+            ring = (widget, parent_bg, focus_color or COLORS["focus"])
+            self._focus_rings.append(ring)
+            self._style_focus_ring(*ring)
+
+    def _style_focus_ring(self, widget, parent_bg, focus_color) -> None:
+        try:
+            tk.Frame.configure(
+                widget,
+                highlightthickness=2,
+                highlightbackground=_resolve_color(parent_bg),
+                highlightcolor=_resolve_color(focus_color),
+            )
+        except tk.TclError:
+            pass
+
+    def _refresh_focus_rings(self, _mode=None) -> None:
+        for ring in list(getattr(self, "_focus_rings", [])):
+            widget = ring[0]
+            try:
+                if widget.winfo_exists():
+                    self._style_focus_ring(*ring)
+            except tk.TclError:
+                pass
 
     def _set_actions_enabled(self, enabled: bool) -> None:
         state = "normal" if enabled else "disabled"
         for button in self._action_buttons:
             try:
                 button.configure(state=state)
+                tk.Frame.configure(button, takefocus=1 if enabled else 0)
             except Exception:
                 pass
 
@@ -1256,6 +1414,13 @@ class ToolkitApp(_Root):
         if self._log_visible:
             self.panel.grid()
         else:
+            focus = self.focus_get()
+            if focus is not None:
+                try:
+                    if str(focus).startswith(str(self.panel._w)):
+                        self.tk.call("focus", "-force", self.log_toggle_button._w)
+                except tk.TclError:
+                    pass
             self.panel.grid_remove()
         if hasattr(self, "log_toggle_button"):
             self.log_toggle_button.configure(
@@ -1276,6 +1441,7 @@ class ToolkitApp(_Root):
     def change_theme(self, value: str) -> None:
         code = LABEL_THEMES.get(value, "dark")
         ctk.set_appearance_mode(code)
+        self._refresh_focus_rings()
         self.settings_tab.theme_var.set(THEME_LABELS.get(code, "Тёмная"))
         self.settings.setdefault("gui", {})["theme"] = code
         self.save_settings(show=False)
@@ -1309,6 +1475,13 @@ class ToolkitApp(_Root):
                 fg_color=COLORS["nav_active"] if active else "transparent",
                 text_color=COLORS["text_strong"] if active else COLORS["text"],
             )
+        focus = self.focus_get()
+        if focus is not None:
+            try:
+                if not focus.winfo_viewable():
+                    self.focus_set()
+            except tk.TclError:
+                pass
         title, subtitle = PAGE_INFO.get(name, (name, ""))
         self.page_title.configure(text=title)
         self.page_subtitle.configure(text=subtitle)
@@ -1412,6 +1585,10 @@ class ToolkitApp(_Root):
             "Идёт работа", "Операция ещё выполняется. Закрыть окно?"
         ):
             return
+        try:
+            ctk.AppearanceModeTracker.remove(self._appearance_callback)
+        except Exception:
+            pass
         self.save_settings(show=False)
         self.destroy()
 
