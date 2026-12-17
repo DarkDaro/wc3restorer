@@ -116,6 +116,7 @@ def cmd_xdep(args) -> int:
         build_doo=not args.no_doo,
         dummy_doo=not args.no_dummy_doo,
         listfile=args.listfile,
+        fast=args.fast,
         log=(lambda text: None) if args.quiet else print,
     )
     if args.quiet:
@@ -190,6 +191,7 @@ def build_parser() -> argparse.ArgumentParser:
     xdep.add_argument("--no-doo", action="store_true", help="не пересобирать war3mapUnits.doo")
     xdep.add_argument("--no-dummy-doo", action="store_true", help="не писать пустой doo без стартовых позиций")
     xdep.add_argument("--listfile", action="store_true", help="оставить (listfile) в архиве")
+    xdep.add_argument("--fast", action="store_true", help="ускоренный режим обработки скрипта")
     xdep.add_argument("--quiet", action="store_true", help="печатать только итог")
     xdep.set_defaults(func=cmd_xdep)
 

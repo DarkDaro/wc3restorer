@@ -111,14 +111,14 @@ def strip_formatting(script: str) -> str:
     return "\n".join(lines)
 
 
-def inline_functions(script: str) -> tuple[str, int]:
+def _inline_functions_slow(script: str, limit: int = 200) -> tuple[str, int]:
     pattern = re.compile(
         r"function\s+(\w+)\s+takes\s+nothing\s+returns\s+nothing[ \t]*\n"
         r"(.*?)^endfunction\b",
         re.DOTALL | re.MULTILINE,
     )
     total = 0
-    for _ in range(200):
+    for _ in range(limit):
         changed = False
         for match in list(pattern.finditer(script)):
             name, body = match.group(1), match.group(2)
@@ -140,6 +140,85 @@ def inline_functions(script: str) -> tuple[str, int]:
         if not changed:
             break
     return script, total
+
+
+def _inline_functions_fast(script: str) -> tuple[str, int]:
+    pattern = re.compile(
+        r"function\s+(\w+)\s+takes\s+nothing\s+returns\s+nothing[ \t]*\n"
+        r"(.*?)^endfunction\b",
+        re.DOTALL | re.MULTILINE,
+    )
+    call_re = re.compile(r"\bcall\s+(\w+)\(\)")
+    matches = list(pattern.finditer(script))
+    counts: dict[str, int] = {}
+    for call in call_re.finditer(script):
+        name = call.group(1)
+        counts[name] = counts.get(name, 0) + 1
+    seen: set[str] = set()
+    candidates: list[str] = []
+    for match in matches:
+        name, body = match.group(1), match.group(2)
+        if "\nlocal " in "\n" + body or body.strip().startswith("local "):
+            continue
+        if counts.get(name, 0) != 1 or name in seen:
+            continue
+        seen.add(name)
+        candidates.append(name)
+    total = 0
+    for name in candidates:
+        if total >= 200:
+            break
+        if counts.get(name, 0) != 1:
+            continue
+        header = f"function {name} takes nothing returns nothing"
+        start = script.find(header)
+        body = None
+        span = None
+        if start >= 0:
+            newline = script.find("\n", start)
+            if newline >= 0 and all(ch in " \t" for ch in script[start + len(header) : newline]):
+                body_start = newline + 1
+                search_from = max(0, body_start - 1)
+                while True:
+                    end = script.find("\nendfunction", search_from)
+                    if end < 0:
+                        break
+                    end_word = end + len("\nendfunction")
+                    if end_word >= len(script) or not (script[end_word].isalnum() or script[end_word] == "_"):
+                        body = script[body_start : end + 1]
+                        span = (start, end_word)
+                        break
+                    search_from = end + 1
+        if body is None:
+            name_pattern = re.compile(
+                r"function\s+" + re.escape(name) + r"\s+takes\s+nothing\s+returns\s+nothing[ \t]*\n"
+                r"(.*?)^endfunction\b",
+                re.DOTALL | re.MULTILINE,
+            )
+            match = name_pattern.search(script)
+            if match is None:
+                continue
+            body = match.group(1)
+            span = (match.start(), match.end())
+        if "\nlocal " in "\n" + body or body.strip().startswith("local "):
+            continue
+        script = script[: span[0]] + script[span[1] :]
+        call_pattern = re.compile(r"\bcall\s+" + re.escape(name) + r"\(\)")
+        script, replaced = call_pattern.subn(
+            lambda _match, value=body: value.strip("\n"), script, count=1
+        )
+        total += 1
+        counts[name] = 0
+        if not replaced:
+            rest, extra = _inline_functions_slow(script, 200 - total)
+            return rest, total + extra
+    return script, total
+
+
+def inline_functions(script: str, fast: bool = False) -> tuple[str, int]:
+    if fast:
+        return _inline_functions_fast(script)
+    return _inline_functions_slow(script)
 
 
 def rename_reserved_functions(script: str) -> tuple[str, int]:
@@ -413,6 +492,7 @@ def xdep_map(
     build_doo: bool = True,
     dummy_doo: bool = True,
     listfile: bool = False,
+    fast: bool = False,
     log=print,
 ) -> XdepResult:
     map_path = Path(map_path)
@@ -456,14 +536,14 @@ def xdep_map(
                 script, strings = preserve_strings(script)
                 script = strip_formatting(script)
                 if inline and len(script) <= 2_000_000:
-                    script, count = inline_functions(script)
+                    script, count = inline_functions(script, fast=fast)
                     result.notes.append(f"встроено функций: {count}")
                 elif inline:
                     result.notes.append("inline пропущен: скрипт больше 2 МБ")
                 if rename_reserved:
                     script, count = rename_reserved_functions(script)
                     result.notes.append(f"переименовано reserved-функций: {count}")
-                variables, script = process_globals(script, rename_globals)
+                variables, script = process_globals(script, rename_globals, fast=fast)
                 locations = detect_start_locations(script)
                 main_name, script = initialize_wtg(script, variables)
                 variables_wtg = _wtg_variables(variables, strings)
