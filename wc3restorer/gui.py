@@ -47,6 +47,8 @@ COLORS = {
     "button": ("#e5e5e5", "#3a3d41"),
     "button_hover": ("#d5d5d5", "#45494e"),
     "button_text": ("#333333", "#cccccc"),
+    "button_disabled": ("#d4d4d4", "#2d2f33"),
+    "button_disabled_text": ("#474747", "#b0b0b0"),
     "nav_active": ("#e4e6f1", "#37373d"),
     "nav_hover": ("#e8e8e8", "#2a2d2e"),
     "focus": ("#005fb8", "#4daafc"),
@@ -103,7 +105,9 @@ def _button(
     height: int = 32,
     font=None,
 ) -> ctk.CTkButton:
-    return ctk.CTkButton(
+    normal_fg = COLORS["accent"] if primary else COLORS["button"]
+    normal_hover = COLORS["accent_hover"] if primary else COLORS["button_hover"]
+    button = ctk.CTkButton(
         parent,
         text=text,
         command=command,
@@ -111,11 +115,15 @@ def _button(
         height=height,
         corner_radius=2,
         border_width=0,
-        fg_color=COLORS["accent"] if primary else COLORS["button"],
-        hover_color=COLORS["accent_hover"] if primary else COLORS["button_hover"],
+        fg_color=normal_fg,
+        hover_color=normal_hover,
         text_color=COLORS["accent_text"] if primary else COLORS["button_text"],
+        text_color_disabled=COLORS["button_disabled_text"],
         font=font or _font(13),
     )
+    button._normal_fg_color = normal_fg
+    button._normal_hover_color = normal_hover
+    return button
 
 
 def _resolve_color(color) -> str:
@@ -1389,7 +1397,13 @@ class ToolkitApp(_Root):
         state = "normal" if enabled else "disabled"
         for button in self._action_buttons:
             try:
-                button.configure(state=state)
+                if enabled:
+                    fg = getattr(button, "_normal_fg_color", COLORS["button"])
+                    hover = getattr(button, "_normal_hover_color", COLORS["button_hover"])
+                else:
+                    fg = COLORS["button_disabled"]
+                    hover = COLORS["button_disabled"]
+                button.configure(state=state, fg_color=fg, hover_color=hover)
                 tk.Frame.configure(button, takefocus=1 if enabled else 0)
             except Exception:
                 pass
