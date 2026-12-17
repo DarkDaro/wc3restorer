@@ -1291,7 +1291,8 @@ else:
 
 class ToolkitApp(_Root):
     def __init__(self):
-        self.settings = load_config()
+        self._startup_warnings: list[str] = []
+        self.settings = load_config(on_error=self._startup_warnings.append)
         super().__init__()
         self.title(APP_TITLE)
         self.geometry("1180x800")
@@ -1338,13 +1339,26 @@ class ToolkitApp(_Root):
                 self.drop_target_register(DND_FILES)
                 self.dnd_bind("<<Drop>>", self._on_drop)
                 self._dnd_ready = True
-            except Exception:
+            except Exception as error:
                 self._dnd_ready = False
+                self._startup_warnings.append(f"Drag-and-drop недоступен: {error}")
+        else:
+            self._startup_warnings.append("Drag-and-drop недоступен: не установлен tkinterdnd2.")
         if self._dnd_ready:
             self._register_drop_targets()
+        self._flush_startup_warnings()
 
         self.protocol("WM_DELETE_WINDOW", self._on_close)
         self._poll_id = self.after(100, self._poll)
+
+    def _flush_startup_warnings(self) -> None:
+        if not self._startup_warnings:
+            return
+        warnings = list(self._startup_warnings)
+        self._startup_warnings.clear()
+        for warning in warnings:
+            self.append_log(f"Предупреждение: {warning}")
+        self.show_toast(warnings[-1], "warning", 6000)
 
     def _build_sidebar(self) -> None:
         sidebar = ctk.CTkFrame(self, fg_color=COLORS["sidebar"], corner_radius=0, width=224)
@@ -1660,8 +1674,9 @@ class ToolkitApp(_Root):
                     hover = COLORS["button_disabled"]
                 button.configure(state=state, fg_color=fg, hover_color=hover)
                 tk.Frame.configure(button, takefocus=1 if enabled else 0)
-            except Exception:
-                pass
+            except Exception as error:
+                if not self._closing:
+                    self.append_log(f"Не удалось изменить состояние кнопки: {error}")
 
     def setting_bool(self, key: str, default: bool = False) -> bool:
         mapping = {
@@ -1835,8 +1850,8 @@ class ToolkitApp(_Root):
             try:
                 self.tk.call("tkdnd::drop_target", "register", target._w, DND_FILES)
                 target.bind("<<Drop>>", lambda event, t=tab: self._on_drop(event, t))
-            except Exception:
-                continue
+            except Exception as error:
+                self.append_log(f"Drag-and-drop для вкладки {tab.title}: {error}")
 
     def _on_drop(self, event, tab: BaseTab | None = None) -> None:
         try:

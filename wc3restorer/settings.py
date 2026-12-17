@@ -79,15 +79,19 @@ def _merge(base: dict, extra: dict) -> dict:
     return result
 
 
-def load_config(path: str | Path | None = None) -> dict:
+def load_config(path: str | Path | None = None, on_error=None) -> dict:
     target = Path(path) if path else CONFIG_PATH
     if not target.exists():
         return copy.deepcopy(DEFAULT_CONFIG)
     try:
         data = json.loads(target.read_text(encoding="utf-8"))
-    except Exception:
+    except Exception as error:
+        if on_error is not None:
+            on_error(f"Файл настроек не прочитан ({target}): {error}")
         return copy.deepcopy(DEFAULT_CONFIG)
     if not isinstance(data, dict):
+        if on_error is not None:
+            on_error(f"Файл настроек повреждён ({target}): ожидался объект JSON.")
         return copy.deepcopy(DEFAULT_CONFIG)
     return _merge(DEFAULT_CONFIG, data)
 
