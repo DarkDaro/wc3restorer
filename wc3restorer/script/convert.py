@@ -35,19 +35,29 @@ def decode_jass(data: bytes) -> tuple[str, str]:
         return data.decode("cp1251"), "cp1251"
 
 
-def rename_text(text: str, mapping: dict[str, str]) -> str:
+def rename_text(
+    text: str, mapping: dict[str, str], fallback: dict[str, str] | None = None
+) -> str:
     """Заменяет идентификаторы вне строк. Строки обрабатываются отдельно."""
-    if not mapping:
+    if not mapping and not fallback:
         return text
+
+    def replace(match: re.Match[str]) -> str:
+        token = match.group(0)
+        value = mapping.get(token)
+        if value is None and fallback is not None:
+            value = fallback.get(token, token)
+        return token if value is None else value
+
     pieces: list[str] = []
     position = 0
     for match in _STRING_RE.finditer(text):
         chunk = text[position : match.start()]
-        pieces.append(_IDENT_RE.sub(lambda m: mapping.get(m.group(0), m.group(0)), chunk))
+        pieces.append(_IDENT_RE.sub(replace, chunk))
         pieces.append(match.group(0))
         position = match.end()
     tail = text[position:]
-    pieces.append(_IDENT_RE.sub(lambda m: mapping.get(m.group(0), m.group(0)), tail))
+    pieces.append(_IDENT_RE.sub(replace, tail))
     return "".join(pieces)
 
 
@@ -58,7 +68,10 @@ def _type_prefix(type_name: str, local: bool) -> str:
 
 
 def assign_names(
-    script: Script, rename: bool, names: dict[str, str] | None = None
+    script: Script,
+    rename: bool,
+    names: dict[str, str] | None = None,
+    fast: bool = False,
 ) -> tuple[dict[str, str], dict[str, str], list[dict[str, str]]]:
     func_map: dict[str, str] = {}
     global_map: dict[str, str] = {}
@@ -75,12 +88,16 @@ def assign_names(
         origin: str,
         scope: set[str] | None = None,
         made: set[str] | None = None,
+        extra_scope: set[str] | None = None,
     ) -> str:
         result = candidate
         suffix = 2
         used_names = made if made is not None else generated
         known = scope if scope is not None else taken
-        while result in used_names or (result in known and result != origin):
+        while result in used_names or (
+            (result in known or (extra_scope is not None and result in extra_scope))
+            and result != origin
+        ):
             result = f"{candidate}_{suffix}"
             suffix += 1
         used_names.add(result)
@@ -106,14 +123,22 @@ def assign_names(
     for function in script.functions:
         mapping: dict[str, str] = {}
         counters = {}
-        local_scope = set(_IDENT_RE.findall(function.text)) | taken
         local_made: set[str] = set()
+        if fast:
+            local_scope = None
+            local_ids = set(_IDENT_RE.findall(function.text)) if function.locals else None
+        else:
+            local_scope = set(_IDENT_RE.findall(function.text)) | taken
+            local_ids = None
         for variable in function.locals:
             key = (variable.type, variable.is_array)
             index = counters.get(key, 1)
             counters[key] = index + 1
             base = f"{_type_prefix(variable.type, True)}{'Arr' if variable.is_array else ''}_{index}"
-            mapping[variable.name] = unique(base, variable.name, local_scope, local_made)
+            if fast:
+                mapping[variable.name] = unique(base, variable.name, taken, local_made, local_ids)
+            else:
+                mapping[variable.name] = unique(base, variable.name, local_scope, local_made)
         local_maps.append(mapping)
 
     if names:
@@ -154,20 +179,24 @@ def _function_text(
     mapping: dict[str, str],
     rename: bool,
     unknown: list[str],
+    fallback: dict[str, str] | None = None,
 ) -> str:
     text = function.text
 
     def replace_exec(match: re.Match[str]) -> str:
         target = match.group(2)
-        if target in mapping:
-            return match.group(1) + mapping[target] + match.group(3)
+        mapped = mapping.get(target)
+        if mapped is None and fallback is not None:
+            mapped = fallback.get(target)
+        if mapped is not None:
+            return match.group(1) + mapped + match.group(3)
         if target:
             unknown.append(f"{function.name}:{target}")
         return match.group(0)
 
     if rename:
         text = _EXEC_RE.sub(replace_exec, text)
-    text = rename_text(text, mapping)
+    text = rename_text(text, mapping, fallback)
     if rename and function.name not in ("main", "config"):
         lines = text.split("\n")
         index = min(function.head_line_no, len(lines))
@@ -181,6 +210,7 @@ def build_blocks(
     rename: bool,
     split_functions: bool,
     names: dict[str, str] | None = None,
+    fast: bool = False,
 ) -> tuple[list[str], list[Trigger], ScriptReport]:
     report = ScriptReport(functions=len(script.functions), globals=len(script.globals))
     unknown: list[str] = []
@@ -195,7 +225,7 @@ def build_blocks(
         )
         return blocks, triggers, report
 
-    func_map, global_map, local_maps = assign_names(script, rename, names)
+    func_map, global_map, local_maps = assign_names(script, rename, names, fast=fast)
     shared = {**global_map, **func_map}
 
     header = rename_text(script.header, shared).strip()
@@ -208,8 +238,14 @@ def build_blocks(
 
     function_texts: list[str] = []
     for index, function in enumerate(script.functions):
-        mapping = {**shared, **local_maps[index]} if index < len(local_maps) else shared
-        function_texts.append(_function_text(function, mapping, rename, unknown))
+        if fast:
+            local = local_maps[index] if index < len(local_maps) else None
+            function_texts.append(
+                _function_text(function, local or {}, rename, unknown, fallback=shared)
+            )
+        else:
+            mapping = {**shared, **local_maps[index]} if index < len(local_maps) else shared
+            function_texts.append(_function_text(function, mapping, rename, unknown))
 
     warning = ""
     if rename and unknown:
@@ -249,6 +285,7 @@ def build_script_files(
     rename: bool = True,
     split_functions: bool = False,
     names: dict[str, str] | None = None,
+    fast: bool = False,
 ) -> ScriptReport | None:
     folder = Path(folder)
     script_path = folder / "war3map.j"
@@ -256,7 +293,7 @@ def build_script_files(
         return None
     text, encoding = decode_jass(script_path.read_bytes())
     script = parse_script(text)
-    blocks, triggers, report = build_blocks(script, rename, split_functions, names)
+    blocks, triggers, report = build_blocks(script, rename, split_functions, names, fast=fast)
     report.encoding = encoding
     (folder / "war3map.wtg").write_bytes(build_wtg(triggers))
     (folder / "war3map.wct").write_bytes(build_wct(blocks))

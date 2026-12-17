@@ -133,7 +133,9 @@ def restore_map(
     w3i_path.write_bytes(info.to_bytes())
 
     if script:
-        report = build_script_files(folder, rename=rename, split_functions=split_functions, names=names)
+        report = build_script_files(
+            folder, rename=rename, split_functions=split_functions, names=names, fast=fast
+        )
         if report is None:
             result.notes.append("скрипт: war3map.j не найден")
         else:
