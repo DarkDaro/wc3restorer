@@ -711,6 +711,11 @@ class RestorerTab(BaseTab):
         self._add_path_row("JSON имён", self.names_var, "open", "restorer.names")
         self._add_section("Параметры восстановления")
         self._add_checkbox(
+            "fast",
+            "Быстрый режим (ускоренные скрипты и SLK)",
+            tooltip="Ускоренная обработка таблиц SLK и скрипта. Результат тот же, что в стандартном режиме; снимите флажок, чтобы работать по-старому.",
+        )
+        self._add_checkbox(
             "script",
             "Восстанавливать скрипт в WTG/WCT",
             tooltip="Разобрать war3map.j и пересобрать war3map.wtg и war3map.wct. Без этого файлы триггеров остаются как в исходной карте.",
@@ -774,6 +779,7 @@ class RestorerTab(BaseTab):
         script = self.options["script"].get()
         split_functions = self.options["split_functions"].get()
         rename = not self.options["no_rename"].get()
+        fast = self.options["fast"].get()
 
         self.app.start_job(
             "Restorer",
@@ -787,6 +793,7 @@ class RestorerTab(BaseTab):
                 rename=rename,
                 split_functions=split_functions,
                 names=names,
+                fast=fast,
                 log=log,
             ),
         )
@@ -799,6 +806,11 @@ class DeprotectorTab(BaseTab):
     def __init__(self, master, app: "ToolkitApp"):
         super().__init__(master, app)
         self._add_section("Параметры депротекции")
+        self._add_checkbox(
+            "fast",
+            "Быстрый режим (ускоренные скрипты и SLK)",
+            tooltip="Ускоренное встраивание функций и переименование глобалов. Результат тот же, что в стандартном режиме; снимите флажок, чтобы работать по-старому.",
+        )
         self._add_checkbox(
             "no_inline",
             "Не встраивать функции (для больших карт)",
@@ -897,6 +909,7 @@ class DeprotectorTab(BaseTab):
         build_doo = not self.options["no_doo"].get()
         dummy_doo = not self.options["no_dummy_doo"].get()
         listfile = self.options["listfile"].get()
+        fast = self.options["fast"].get()
 
         self.app.start_job(
             "Deprotector",
@@ -917,6 +930,7 @@ class DeprotectorTab(BaseTab):
                 build_doo=build_doo,
                 dummy_doo=dummy_doo,
                 listfile=listfile,
+                fast=fast,
                 log=log,
             ),
         )

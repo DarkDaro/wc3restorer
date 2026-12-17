@@ -46,6 +46,7 @@ DEFAULT_CONFIG = {
         "script": False,
         "split_functions": False,
         "no_rename": False,
+        "fast": False,
     },
     "deprotector": {
         "map": "",
@@ -63,6 +64,7 @@ DEFAULT_CONFIG = {
         "no_doo": False,
         "no_dummy_doo": False,
         "listfile": False,
+        "fast": False,
     },
 }
 
