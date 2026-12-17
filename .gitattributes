@@ -2,5 +2,15 @@
 *.bat text eol=crlf
 *.cmd text eol=crlf
 *.ps1 text eol=crlf
+
+# Исходники и документация хранятся в репозитории с LF
+*.py text eol=lf
+*.md text eol=lf
+*.json text eol=lf
+*.txt text eol=lf
+*.h text eol=lf
+.gitignore text eol=lf
+.gitattributes text eol=lf
+
 *.dll binary
 *.lnk binary
