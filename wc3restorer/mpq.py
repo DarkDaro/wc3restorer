@@ -179,15 +179,19 @@ class MpqArchive:
     def extract_all(self, destination: str | Path, include_unknown: bool = True) -> dict[str, int]:
         destination = Path(destination)
         destination.mkdir(parents=True, exist_ok=True)
+        root = destination.resolve()
         stats = {"files": 0, "unknown": 0, "skipped": 0}
         for item in self.files:
             if not item.name and not include_unknown:
                 stats["skipped"] += 1
                 continue
-            name = item.display_name
+            name = sanitize_name(item.display_name)
             if not item.name:
                 stats["unknown"] += 1
-            target = destination / name.replace("\\", "/")
+            target = (destination / name).resolve()
+            if target != root and root not in target.parents:
+                stats["skipped"] += 1
+                continue
             if target.exists():
                 stats["skipped"] += 1
                 continue
