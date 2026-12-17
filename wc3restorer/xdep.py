@@ -158,7 +158,9 @@ def rename_reserved_functions(script: str) -> tuple[str, int]:
     return script, len(replacements)
 
 
-def process_globals(script: str, rename_globals: bool) -> tuple[list[GlobalVar], str]:
+def process_globals(
+    script: str, rename_globals: bool, fast: bool = False
+) -> tuple[list[GlobalVar], str]:
     parsed = parse_script(script)
     counts: dict[str, int] = {}
     variables: list[GlobalVar] = []
@@ -188,8 +190,13 @@ def process_globals(script: str, rename_globals: bool) -> tuple[list[GlobalVar],
                 initial=variable.default,
             )
         )
-    for original, replacement in replacements.items():
-        script = re.sub(rf"\b{re.escape(original)}\b", replacement, script)
+    if replacements and fast:
+        names = sorted(replacements, key=len, reverse=True)
+        pattern = re.compile(r"\b(?:" + "|".join(re.escape(name) for name in names) + r")\b")
+        script = pattern.sub(lambda match: replacements[match.group(0)], script)
+    else:
+        for original, replacement in replacements.items():
+            script = re.sub(rf"\b{re.escape(original)}\b", replacement, script)
     return variables, script
 
 
