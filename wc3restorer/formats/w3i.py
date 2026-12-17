@@ -69,6 +69,7 @@ class MapInfo:
     roc_a: int = 0
     roc_b: int = 0
     after: list[int] = field(default_factory=lambda: [0, 0, 0, 0])
+    tail: bytes = b""
 
     @property
     def is_tft(self) -> bool:
@@ -168,10 +169,7 @@ class MapInfo:
             clan.name = read_string()
             info.clans.append(clan)
 
-        info.after = [read_int()]
-        if info.is_tft:
-            info.after.append(read_int())
-        info.after.extend([read_int(), read_int()])
+        info.tail = data[offset:]
         return info
 
     @classmethod
@@ -242,6 +240,9 @@ class MapInfo:
             chunks.extend(
                 [we.encode_int(clan.flags), we.encode_int(clan.mask), we.encode_string(clan.name)]
             )
+        if self.tail:
+            chunks.append(self.tail)
+            return b"".join(chunks)
         after = list(self.after) or [0, 0, 0, 0]
         chunks.append(we.encode_int(after[0]))
         index = 1
