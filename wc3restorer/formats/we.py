@@ -35,7 +35,12 @@ def read_string(data: bytes, offset: int) -> tuple[str, int]:
     end = data.find(b"\x00", offset)
     if end < 0:
         end = len(data)
-    return data[offset:end].decode(ENCODING, "replace"), end + 1
+    raw = data[offset:end]
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        text = raw.decode(ENCODING, "replace")
+    return text, end + 1
 
 
 def read_value(data: bytes, offset: int, value_type: int):
