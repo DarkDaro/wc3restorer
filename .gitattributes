@@ -9,8 +9,11 @@
 *.json text eol=lf
 *.txt text eol=lf
 *.h text eol=lf
+*.sha256 text eol=lf
+manifest.sha256 text eol=lf
 .gitignore text eol=lf
 .gitattributes text eol=lf
+LICENSE text eol=lf
 
 *.dll binary
 *.lnk binary
