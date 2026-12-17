@@ -89,6 +89,7 @@ def cmd_restore(args) -> int:
         rename=not args.no_rename,
         split_functions=args.split_functions,
         names=_load_names(args.names),
+        fast=args.fast,
         log=(lambda text: None) if args.quiet else print,
     )
     if args.quiet:
@@ -171,6 +172,7 @@ def build_parser() -> argparse.ArgumentParser:
     restore.add_argument("--no-rename", action="store_true", help="не переименовывать функции и переменные")
     restore.add_argument("--split-functions", action="store_true", help="каждая функция: отдельный script-триггер")
     restore.add_argument("--names", help="JSON-словарь имён: старом_имени -> новое")
+    restore.add_argument("--fast", action="store_true", help="ускоренный разбор SLK")
     restore.add_argument("--quiet", action="store_true", help="печатать только итог")
     restore.set_defaults(func=cmd_restore)
 

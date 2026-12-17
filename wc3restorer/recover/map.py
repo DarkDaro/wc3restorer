@@ -77,6 +77,7 @@ def restore_map(
     rename: bool = True,
     split_functions: bool = False,
     names: dict[str, str] | None = None,
+    fast: bool = False,
     log=print,
 ) -> RestoreResult:
     map_path = Path(map_path)
@@ -97,7 +98,7 @@ def restore_map(
     wts_path = folder / "war3map.wts"
     wts = LocaleStrings.from_file(wts_path) if wts_path.exists() else None
 
-    game = GameData(data_dir)
+    game = GameData(data_dir, fast=fast)
     cache: dict[str, BaseTable] = {}
     recovered_files: dict[str, ObjectFile] = {}
     for kind, wefile in WE_FILES.items():

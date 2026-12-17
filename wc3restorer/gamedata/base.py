@@ -181,8 +181,9 @@ WE_FILES = {
 class GameData:
     """Поиск файлов данных игры по имени (плоская папка или дерево)."""
 
-    def __init__(self, root: str | Path):
+    def __init__(self, root: str | Path, fast: bool = False):
         self.root = Path(root)
+        self.fast = fast
         self._index: dict[str, Path] = {}
         if self.root.is_dir():
             for path in self.root.rglob("*"):
@@ -193,11 +194,12 @@ class GameData:
         base = Path(name.replace("\\", "/")).name.lower()
         return self._index.get(base)
 
-    def read_slk(self, name: str) -> SlkTable | None:
+    def read_slk(self, name: str, fast: bool | None = None) -> SlkTable | None:
         path = self.find(name)
         if path is None:
             return None
-        return read_slk(path)
+        use_fast = self.fast if fast is None else fast
+        return read_slk(path, fast=use_fast)
 
     def read_text(self, name: str) -> str | None:
         path = self.find(name)
