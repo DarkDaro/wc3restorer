@@ -1,4 +1,4 @@
-"""Графическая оболочка для Restorer и Deprotector."""
+"""Графическая оболочка для Restorer, Deprotector и настроек."""
 
 from __future__ import annotations
 
@@ -6,6 +6,8 @@ import json
 import os
 import queue
 import re
+import subprocess
+import sys
 import threading
 import traceback
 import tkinter as tk
@@ -20,12 +22,103 @@ except Exception:  # tkinterdnd2 может отсутствовать на др
     DND_FILES = None
     TkinterDnD = None
 
+from . import __version__
 from .recover.map import restore_map
 from .settings import CONFIG_PATH, load_config, save_config
 from .xdep import xdep_map
 
 APP_TITLE = "Warcraft III Toolkit"
 MAP_TYPES = [("Карты Warcraft III", "*.w3x *.w3m"), ("Все файлы", "*.*")]
+
+# Цвета в формате CustomTkinter: (светлая тема, тёмная тема).
+COLORS = {
+    "window": ("#ffffff", "#1e1e1e"),
+    "sidebar": ("#f3f3f3", "#252526"),
+    "panel_header": ("#f3f3f3", "#252526"),
+    "input": ("#ffffff", "#3c3c3c"),
+    "input_border": ("#8a8a8a", "#7a7a7a"),
+    "border": ("#e0e0e0", "#333333"),
+    "text": ("#333333", "#cccccc"),
+    "text_strong": ("#1f1f1f", "#f3f3f3"),
+    "muted": ("#616161", "#9d9d9d"),
+    "accent": ("#005fb8", "#0e639c"),
+    "accent_hover": ("#0258a8", "#1177bb"),
+    "accent_text": ("#ffffff", "#ffffff"),
+    "button": ("#e5e5e5", "#3a3d41"),
+    "button_hover": ("#d5d5d5", "#45494e"),
+    "button_text": ("#333333", "#cccccc"),
+    "nav_active": ("#e4e6f1", "#37373d"),
+    "nav_hover": ("#e8e8e8", "#2a2d2e"),
+    "status": ("#0066b8", "#0066b8"),
+    "status_text": ("#ffffff", "#ffffff"),
+    "status_hover": ("#1a74c7", "#1a74c7"),
+    "status_track": ("#2b7bc4", "#2b7bc4"),
+    "log": ("#ffffff", "#1e1e1e"),
+    "scrollbar": ("#c1c1c1", "#4f4f4f"),
+    "scrollbar_hover": ("#a8a8a8", "#686868"),
+    "error": ("#b3261e", "#f14c4c"),
+    "success": ("#1f6f43", "#4ec9b0"),
+}
+
+THEME_LABELS = {"dark": "Тёмная", "light": "Светлая", "system": "Системная"}
+LABEL_THEMES = {label: code for code, label in THEME_LABELS.items()}
+
+PAGE_INFO = {
+    "Restorer": (
+        "Restorer",
+        "Восстановление карты по SLK-данным игры.",
+    ),
+    "Deprotector": (
+        "Deprotector",
+        "Депротекция карты по схеме X-deprotect.",
+    ),
+    "Настройки": (
+        "Настройки",
+        "Оформление, поведение, обслуживание и файл конфигурации.",
+    ),
+}
+
+_FONT_CACHE: dict[tuple[str, int, str], ctk.CTkFont] = {}
+
+
+def _font(size: int = 13, weight: str = "normal", family: str = "Segoe UI") -> ctk.CTkFont:
+    key = (family, size, weight)
+    if key not in _FONT_CACHE:
+        _FONT_CACHE[key] = ctk.CTkFont(family=family, size=size, weight=weight)
+    return _FONT_CACHE[key]
+
+
+def _mono(size: int = 12) -> ctk.CTkFont:
+    return _font(size=size, family="Consolas")
+
+
+def _button(
+    parent,
+    text: str,
+    command,
+    *,
+    primary: bool = False,
+    width: int = 100,
+    height: int = 32,
+    font=None,
+) -> ctk.CTkButton:
+    return ctk.CTkButton(
+        parent,
+        text=text,
+        command=command,
+        width=width,
+        height=height,
+        corner_radius=2,
+        border_width=0,
+        fg_color=COLORS["accent"] if primary else COLORS["button"],
+        hover_color=COLORS["accent_hover"] if primary else COLORS["button_hover"],
+        text_color=COLORS["accent_text"] if primary else COLORS["button_text"],
+        font=font or _font(13),
+    )
+
+
+def _project_root() -> Path:
+    return Path(__file__).resolve().parent.parent
 
 
 def _env_path(name: str) -> Path | None:
@@ -42,7 +135,7 @@ def _first_existing(candidates: list[Path]) -> str:
 
 def _default_dictionary() -> str:
     env = _env_path("WC3_TOOLKIT_LISTFILE")
-    project = Path(__file__).resolve().parent.parent
+    project = _project_root()
     candidates = [env] if env else []
     candidates.extend(
         [
@@ -56,7 +149,7 @@ def _default_dictionary() -> str:
 
 def _default_data() -> str:
     env = _env_path("WC3_TOOLKIT_SLK_DATA")
-    project = Path(__file__).resolve().parent.parent
+    project = _project_root()
     candidates = [env] if env else []
     candidates.extend(
         [
@@ -82,12 +175,18 @@ class BaseTab(ctk.CTkFrame):
     output_suffix = "_out"
 
     def __init__(self, master, app: "ToolkitApp"):
-        super().__init__(master)
+        super().__init__(master, fg_color="transparent")
         self.app = app
         self.grid_columnconfigure(0, weight=1)
         self.grid_rowconfigure(0, weight=1)
-        self.body = ctk.CTkScrollableFrame(self)
-        self.body.grid(row=0, column=0, sticky="nsew", padx=4, pady=4)
+        self.body = ctk.CTkScrollableFrame(
+            self,
+            fg_color="transparent",
+            corner_radius=0,
+            scrollbar_button_color=COLORS["scrollbar"],
+            scrollbar_button_hover_color=COLORS["scrollbar_hover"],
+        )
+        self.body.grid(row=0, column=0, sticky="nsew", padx=(0, 8))
         self.body.grid_columnconfigure(1, weight=1)
         self.row = 0
         self.options: dict[str, ctk.BooleanVar] = {}
@@ -98,17 +197,40 @@ class BaseTab(ctk.CTkFrame):
         self.dictionary_var = ctk.StringVar(value=_default_dictionary())
         self._build_common()
 
-    def _label(self, text: str) -> ctk.CTkLabel:
-        return ctk.CTkLabel(self.body, text=text, anchor="w", width=150)
-
-    def _add_section(self, text: str) -> None:
-        label = ctk.CTkLabel(
+    def _label(self, text: str, *, muted: bool = False) -> ctk.CTkLabel:
+        return ctk.CTkLabel(
             self.body,
             text=text,
             anchor="w",
-            font=ctk.CTkFont(size=15, weight="bold"),
+            width=150,
+            text_color=COLORS["muted"] if muted else COLORS["text"],
+            font=_font(13),
         )
-        label.grid(row=self.row, column=0, columnspan=5, sticky="ew", pady=(14, 4))
+
+    def _add_section(self, text: str, description: str = "") -> None:
+        block = ctk.CTkFrame(self.body, fg_color="transparent", corner_radius=0)
+        block.grid(row=self.row, column=0, columnspan=5, sticky="ew", pady=(18 if self.row else 0, 10))
+        block.grid_columnconfigure(0, weight=1)
+        title = ctk.CTkLabel(
+            block,
+            text=text,
+            anchor="w",
+            text_color=COLORS["text_strong"],
+            font=_font(13, "bold"),
+        )
+        title.grid(row=0, column=0, sticky="w")
+        if description:
+            note = ctk.CTkLabel(
+                block,
+                text=description,
+                anchor="w",
+                justify="left",
+                text_color=COLORS["muted"],
+                font=_font(12),
+            )
+            note.grid(row=1, column=0, sticky="w", pady=(2, 0))
+        line = ctk.CTkFrame(block, height=1, fg_color=COLORS["border"], corner_radius=0)
+        line.grid(row=2, column=0, sticky="ew", pady=(8, 0))
         self.row += 1
 
     @staticmethod
@@ -177,36 +299,46 @@ class BaseTab(ctk.CTkFrame):
         kind: str,
         history_key: str | None = None,
     ) -> ctk.CTkEntry:
-        self._label(text).grid(row=self.row, column=0, sticky="w", pady=3)
-        entry = ctk.CTkEntry(self.body, textvariable=var, state="normal")
-        entry.grid(row=self.row, column=1, sticky="ew", padx=6, pady=3)
+        self._label(text).grid(row=self.row, column=0, sticky="w", pady=4, padx=(0, 10))
+        entry = ctk.CTkEntry(
+            self.body,
+            textvariable=var,
+            state="normal",
+            height=32,
+            corner_radius=2,
+            border_width=1,
+            fg_color=COLORS["input"],
+            border_color=COLORS["input_border"],
+            text_color=COLORS["text"],
+            font=_font(13),
+        )
+        entry.grid(row=self.row, column=1, sticky="ew", padx=(0, 6), pady=4)
         self._bind_editing(entry)
-        button = ctk.CTkButton(
+        button = _button(
             self.body,
-            text="Обзор…",
-            width=90,
-            command=lambda: self._browse(var, kind, key),
+            "Обзор…",
+            lambda: self._browse(var, kind, key),
+            width=84,
+            height=32,
         )
-        button.grid(row=self.row, column=2, sticky="e", padx=(0, 4), pady=3)
+        button.grid(row=self.row, column=2, sticky="e", padx=(0, 6), pady=4)
         key = history_key or f"{self.history_prefix}.{kind}"
-        history = ctk.CTkButton(
+        history = _button(
             self.body,
-            text="▼",
-            width=30,
-            fg_color="gray30",
-            hover_color="gray40",
-            command=lambda: self._show_history(var, key),
-        )
-        history.grid(row=self.row, column=3, sticky="e", padx=(0, 4), pady=3)
-        clear = ctk.CTkButton(
-            self.body,
-            text="×",
+            "▼",
+            lambda: self._show_history(var, key),
             width=32,
-            fg_color="gray30",
-            hover_color="gray40",
-            command=lambda: var.set(""),
+            height=32,
         )
-        clear.grid(row=self.row, column=4, sticky="e", padx=(0, 4), pady=3)
+        history.grid(row=self.row, column=3, sticky="e", padx=(0, 6), pady=4)
+        clear = _button(
+            self.body,
+            "×",
+            lambda: var.set(""),
+            width=32,
+            height=32,
+        )
+        clear.grid(row=self.row, column=4, sticky="e", padx=(0, 4), pady=4)
         entry.bind("<FocusOut>", lambda _event: self._remember(var, key))
         entry.bind("<Return>", lambda _event: self._remember(var, key))
         self.row += 1
@@ -221,7 +353,18 @@ class BaseTab(ctk.CTkFrame):
         values = self.app.history(key)
         if not values:
             return
-        menu = tk.Menu(self, tearoff=0)
+        dark = ctk.get_appearance_mode().lower() == "dark"
+        menu = tk.Menu(
+            self,
+            tearoff=0,
+            bg="#252526" if dark else "#ffffff",
+            fg="#cccccc" if dark else "#333333",
+            activebackground="#37373d" if dark else "#e4e6f1",
+            activeforeground="#ffffff" if dark else "#1f1f1f",
+            disabledforeground="#9d9d9d" if dark else "#616161",
+            font=("Segoe UI", 10),
+            borderwidth=1,
+        )
         for value in values:
             menu.add_command(
                 label=value,
@@ -235,12 +378,29 @@ class BaseTab(ctk.CTkFrame):
     def _add_checkbox(self, key: str, text: str, default: bool = False) -> None:
         var = ctk.BooleanVar(value=default)
         self.options[key] = var
-        box = ctk.CTkCheckBox(self.body, text=text, variable=var)
-        box.grid(row=self.row, column=1, columnspan=4, sticky="w", padx=6, pady=2)
+        box = ctk.CTkCheckBox(
+            self.body,
+            text=text,
+            variable=var,
+            font=_font(13),
+            text_color=COLORS["text"],
+            fg_color=COLORS["accent"],
+            hover_color=COLORS["accent_hover"],
+            border_color=COLORS["input_border"],
+            checkmark_color=COLORS["accent_text"],
+            corner_radius=2,
+            border_width=1,
+            checkbox_width=20,
+            checkbox_height=20,
+        )
+        box.grid(row=self.row, column=1, columnspan=4, sticky="w", padx=6, pady=4)
         self.row += 1
 
     def _build_common(self) -> None:
-        self._add_section("Вход и выход")
+        self._add_section(
+            "Вход и выход",
+            "Исходная карта открывается только для чтения, результат сохраняется отдельным файлом.",
+        )
         self.map_entry = self._add_path_row(
             "Карта .w3x", self.map_var, "map", f"{self.history_prefix}.map"
         )
@@ -298,6 +458,12 @@ class BaseTab(ctk.CTkFrame):
         if not out_path.name:
             messagebox.showerror("Ошибка", "Укажите путь к результату.")
             return False
+        try:
+            if map_path.resolve() == out_path.resolve():
+                messagebox.showerror("Ошибка", "Путь результата совпадает с исходной картой. Выберите другой файл.")
+                return False
+        except OSError:
+            pass
         dictionary = self.dictionary_var.get().strip()
         if dictionary and not Path(dictionary).is_file():
             messagebox.showerror("Ошибка", "Файл словаря не найден.")
@@ -306,7 +472,7 @@ class BaseTab(ctk.CTkFrame):
         if workdir and not Path(workdir).is_dir():
             messagebox.showerror("Ошибка", "Рабочая папка не найдена.")
             return False
-        if out_path.exists() and not messagebox.askyesno(
+        if out_path.exists() and self.app.setting_bool("confirm_overwrite") and not messagebox.askyesno(
             "Перезаписать?",
             f"Файл уже существует:\n{out_path}\n\nПерезаписать его?",
         ):
@@ -350,7 +516,10 @@ class RestorerTab(BaseTab):
         self.data_var = ctk.StringVar(value=_default_data())
         self.names_var = ctk.StringVar()
         super().__init__(master, app)
-        self._add_section("Данные игры")
+        self._add_section(
+            "Данные игры",
+            "Нужны SLK-файлы Warcraft III и, при желании, JSON с соответствиями имён.",
+        )
         self._add_path_row("Папка SLK", self.data_var, "dir", "restorer.data")
         self._add_path_row("JSON имён", self.names_var, "open", "restorer.names")
         self._add_section("Параметры восстановления")
@@ -371,13 +540,17 @@ class RestorerTab(BaseTab):
         return result
 
     def _add_run_button(self) -> None:
-        button = ctk.CTkButton(
+        button = _button(
             self.body,
-            text="Восстановить карту",
+            "Восстановить карту",
+            self.run,
+            primary=True,
             height=38,
-            command=self.run,
+            width=220,
+            font=_font(13, "bold"),
         )
-        button.grid(row=self.row, column=0, columnspan=5, sticky="ew", padx=4, pady=(18, 8))
+        button.grid(row=self.row, column=0, columnspan=5, sticky="ew", padx=4, pady=(22, 8))
+        self.app.register_action_button(button)
         self.row += 1
 
     def run(self) -> None:
@@ -440,13 +613,17 @@ class DeprotectorTab(BaseTab):
         self._add_run_button()
 
     def _add_run_button(self) -> None:
-        button = ctk.CTkButton(
+        button = _button(
             self.body,
-            text="Депротектить карту",
+            "Депротектить карту",
+            self.run,
+            primary=True,
             height=38,
-            command=self.run,
+            width=220,
+            font=_font(13, "bold"),
         )
-        button.grid(row=self.row, column=0, columnspan=5, sticky="ew", padx=4, pady=(18, 8))
+        button.grid(row=self.row, column=0, columnspan=5, sticky="ew", padx=4, pady=(22, 8))
+        self.app.register_action_button(button)
         self.row += 1
 
     def run(self) -> None:
@@ -493,6 +670,274 @@ class DeprotectorTab(BaseTab):
         )
 
 
+class SettingsTab(ctk.CTkFrame):
+    def __init__(self, master, app: "ToolkitApp"):
+        super().__init__(master, fg_color="transparent")
+        self.app = app
+        self.grid_columnconfigure(0, weight=1)
+        self.grid_rowconfigure(0, weight=1)
+        self.body = ctk.CTkScrollableFrame(
+            self,
+            fg_color="transparent",
+            corner_radius=0,
+            scrollbar_button_color=COLORS["scrollbar"],
+            scrollbar_button_hover_color=COLORS["scrollbar_hover"],
+        )
+        self.body.grid(row=0, column=0, sticky="nsew", padx=(0, 8))
+        self.body.grid_columnconfigure(1, weight=1)
+        self.row = 0
+
+        self.theme_var = ctk.StringVar(value="Тёмная")
+        self.log_visible_var = ctk.BooleanVar(value=True)
+        self.clear_log_on_run_var = ctk.BooleanVar(value=True)
+        self.confirm_overwrite_var = ctk.BooleanVar(value=True)
+        self.open_output_folder_var = ctk.BooleanVar(value=False)
+        self.checkboxes: dict[str, ctk.CTkCheckBox] = {}
+
+        self._build_appearance()
+        self._build_behavior()
+        self._build_maintenance()
+        self._build_config()
+
+    def _add_section(self, text: str, description: str = "") -> None:
+        block = ctk.CTkFrame(self.body, fg_color="transparent", corner_radius=0)
+        block.grid(row=self.row, column=0, columnspan=2, sticky="ew", pady=(18 if self.row else 0, 10))
+        block.grid_columnconfigure(0, weight=1)
+        title = ctk.CTkLabel(
+            block,
+            text=text,
+            anchor="w",
+            text_color=COLORS["text_strong"],
+            font=_font(13, "bold"),
+        )
+        title.grid(row=0, column=0, sticky="w")
+        if description:
+            note = ctk.CTkLabel(
+                block,
+                text=description,
+                anchor="w",
+                justify="left",
+                text_color=COLORS["muted"],
+                font=_font(12),
+            )
+            note.grid(row=1, column=0, sticky="w", pady=(2, 0))
+        line = ctk.CTkFrame(block, height=1, fg_color=COLORS["border"], corner_radius=0)
+        line.grid(row=2, column=0, sticky="ew", pady=(8, 0))
+        self.row += 1
+
+    def _row_label(self, title: str, description: str = "") -> None:
+        block = ctk.CTkFrame(self.body, fg_color="transparent", corner_radius=0)
+        block.grid(row=self.row, column=0, sticky="nw", pady=8, padx=(0, 16))
+        block.grid_columnconfigure(0, weight=1)
+        ctk.CTkLabel(
+            block,
+            text=title,
+            anchor="w",
+            justify="left",
+            text_color=COLORS["text"],
+            font=_font(13),
+        ).grid(row=0, column=0, sticky="w")
+        if description:
+            ctk.CTkLabel(
+                block,
+                text=description,
+                anchor="w",
+                justify="left",
+                wraplength=420,
+                text_color=COLORS["muted"],
+                font=_font(12),
+            ).grid(row=1, column=0, sticky="w", pady=(2, 0))
+
+    def _check(self, variable: ctk.BooleanVar, command=None) -> ctk.CTkCheckBox:
+        return ctk.CTkCheckBox(
+            self.body,
+            text="",
+            variable=variable,
+            command=command,
+            width=24,
+            height=24,
+            checkbox_width=20,
+            checkbox_height=20,
+            corner_radius=2,
+            border_width=1,
+            fg_color=COLORS["accent"],
+            hover_color=COLORS["accent_hover"],
+            border_color=COLORS["input_border"],
+            checkmark_color=COLORS["accent_text"],
+        )
+
+    def _build_appearance(self) -> None:
+        self._add_section("Оформление")
+        self._row_label("Тема интерфейса", "Тёмная или светлая схема. «Системная» следует параметру Windows.")
+        theme_frame = ctk.CTkFrame(
+            self.body,
+            fg_color=COLORS["input_border"],
+            corner_radius=2,
+            border_width=0,
+        )
+        theme_frame.grid(row=self.row, column=1, sticky="e", pady=8)
+        self.theme_box = ctk.CTkOptionMenu(
+            theme_frame,
+            values=list(THEME_LABELS.values()),
+            variable=self.theme_var,
+            command=self.app.change_theme,
+            width=170,
+            height=30,
+            corner_radius=1,
+            fg_color=COLORS["input"],
+            button_color=COLORS["input"],
+            button_hover_color=COLORS["button_hover"],
+            text_color=COLORS["text"],
+            dropdown_fg_color=COLORS["sidebar"],
+            dropdown_hover_color=COLORS["nav_hover"],
+            dropdown_text_color=COLORS["text"],
+            font=_font(13),
+            dropdown_font=_font(13),
+        )
+        self.theme_box.pack(padx=1, pady=1)
+        self.row += 1
+
+    def _build_behavior(self) -> None:
+        self._add_section("Поведение")
+        options = [
+            (
+                "show_log",
+                "Показывать журнал при запуске",
+                "Панель вывода открывается вместе с окном. Переключать её можно в статус-баре.",
+                self.log_visible_var,
+                self.app.apply_behavior_settings,
+            ),
+            (
+                "clear_log_on_run",
+                "Очищать журнал перед новым запуском",
+                "Перед стартом операции старый вывод убирается из панели.",
+                self.clear_log_on_run_var,
+                None,
+            ),
+            (
+                "confirm_overwrite",
+                "Спрашивать перед перезаписью результата",
+                "Если итоговый файл уже существует, появится подтверждение.",
+                self.confirm_overwrite_var,
+                None,
+            ),
+            (
+                "open_output_folder",
+                "Открывать папку с результатом",
+                "После успешного завершения откроется папка с готовой картой.",
+                self.open_output_folder_var,
+                None,
+            ),
+        ]
+        for key, title, description, variable, command in options:
+            self._row_label(title, description)
+            box = self._check(variable, command)
+            box.grid(row=self.row, column=1, sticky="e", pady=8, padx=(0, 4))
+            self.checkboxes[key] = box
+            self.row += 1
+
+    def _build_maintenance(self) -> None:
+        self._add_section(
+            "Обслуживание",
+            "Те же действия, что в батниках проекта, но без запуска отдельного окна консоли.",
+        )
+        actions = [
+            (
+                "Проверка целостности",
+                "Сверка файлов приложения с manifest.sha256. Результат появится в журнале.",
+                "Проверить целостность",
+                self.app.run_integrity_check,
+            ),
+            (
+                "Ярлык на рабочем столе",
+                "Создаёт или обновляет ярлык Warcraft III Toolkit на основе Wc3Toolkit.bat.",
+                "Создать ярлык",
+                self.app.run_create_shortcut,
+            ),
+            (
+                "Зависимости Python",
+                "Устанавливает пакеты из requirements.txt в текущий интерпретатор Python.",
+                "Установить зависимости",
+                self.app.run_install_dependencies,
+            ),
+        ]
+        for title, description, button_text, command in actions:
+            self._row_label(title, description)
+            button = _button(self.body, button_text, command, width=200, height=32)
+            button.grid(row=self.row, column=1, sticky="e", pady=8)
+            self.app.register_action_button(button)
+            self.row += 1
+
+    def _build_config(self) -> None:
+        self._add_section(
+            "Конфигурация",
+            "Файл создаётся рядом с проектом. Запись атомарная, предыдущая версия сохраняется как .bak.",
+        )
+        self._row_label("Файл настроек")
+        path_label = ctk.CTkLabel(
+            self.body,
+            text=str(CONFIG_PATH),
+            anchor="e",
+            justify="right",
+            wraplength=420,
+            text_color=COLORS["muted"],
+            font=_mono(11),
+        )
+        path_label.grid(row=self.row, column=1, sticky="e", pady=8)
+        self.row += 1
+
+        self._row_label("Сохранить изменения", "Кнопка в шапке и Ctrl+S делают то же самое.")
+        save_button = _button(
+            self.body,
+            "Сохранить настройки",
+            self.app.save_settings,
+            primary=True,
+            width=200,
+            height=32,
+        )
+        save_button.grid(row=self.row, column=1, sticky="e", pady=8)
+        self.row += 1
+
+        self._row_label("Положение окна", "Возвращает размер и позицию по умолчанию.")
+        reset_geometry = _button(
+            self.body,
+            "Сбросить положение окна",
+            self.app.reset_geometry,
+            width=200,
+            height=32,
+        )
+        reset_geometry.grid(row=self.row, column=1, sticky="e", pady=8)
+        self.row += 1
+
+        self._row_label("История путей", "Удаляет сохранённые пути в выпадающих списках полей.")
+        clear_history = _button(
+            self.body,
+            "Очистить историю путей",
+            self.app.clear_path_history,
+            width=200,
+            height=32,
+        )
+        clear_history.grid(row=self.row, column=1, sticky="e", pady=8)
+        self.row += 1
+
+    def apply_state(self, gui: dict) -> None:
+        theme = str(gui.get("theme") or "dark").lower()
+        self.theme_var.set(THEME_LABELS.get(theme, "Тёмная"))
+        self.log_visible_var.set(bool(gui.get("show_log", True)))
+        self.clear_log_on_run_var.set(bool(gui.get("clear_log_on_run", True)))
+        self.confirm_overwrite_var.set(bool(gui.get("confirm_overwrite", True)))
+        self.open_output_folder_var.set(bool(gui.get("open_output_folder", False)))
+
+    def state(self) -> dict:
+        return {
+            "theme": LABEL_THEMES.get(self.theme_var.get(), "dark"),
+            "show_log": bool(self.log_visible_var.get()),
+            "clear_log_on_run": bool(self.clear_log_on_run_var.get()),
+            "confirm_overwrite": bool(self.confirm_overwrite_var.get()),
+            "open_output_folder": bool(self.open_output_folder_var.get()),
+        }
+
+
 if TkinterDnD is not None:
     class _Root(ctk.CTk, TkinterDnD.DnDWrapper):
         def __init__(self, *args, **kwargs):
@@ -508,88 +953,38 @@ class ToolkitApp(_Root):
         self.settings = load_config()
         super().__init__()
         self.title(APP_TITLE)
-        self.geometry("1100x820")
-        self.minsize(900, 650)
+        self.geometry("1180x800")
+        self.minsize(940, 640)
         theme = str(self.settings.get("gui", {}).get("theme", "dark")).lower()
-        if theme not in {"dark", "light"}:
+        if theme not in THEME_LABELS:
             theme = "dark"
         ctk.set_appearance_mode(theme)
         ctk.set_default_color_theme("blue")
 
-        self.grid_columnconfigure(0, weight=1)
-        self.grid_rowconfigure(1, weight=1)
-        self.grid_rowconfigure(3, weight=0)
+        self._queue: queue.Queue = queue.Queue()
+        self._busy = False
+        self._last_output: Path | None = None
+        self._dnd_ready = False
+        self._action_buttons: list[ctk.CTkButton] = []
+        self._log_visible = True
+        self.current_page = "Restorer"
 
-        header = ctk.CTkFrame(self, corner_radius=0)
-        header.grid(row=0, column=0, sticky="ew")
-        header.grid_columnconfigure(0, weight=1)
-        title = ctk.CTkLabel(
-            header,
-            text="Warcraft III Toolkit",
-            font=ctk.CTkFont(size=22, weight="bold"),
-        )
-        title.grid(row=0, column=0, sticky="w", padx=16, pady=(12, 0))
-        subtitle = ctk.CTkLabel(
-            header,
-            text="Restorer и Deprotector в одном окне. Карту можно перетащить в приложение.",
-            text_color="gray70",
-        )
-        subtitle.grid(row=1, column=0, sticky="w", padx=16, pady=(0, 12))
-        right = ctk.CTkFrame(header, fg_color="transparent")
-        right.grid(row=0, column=1, rowspan=2, sticky="e", padx=16, pady=10)
-        self.theme_box = ctk.CTkOptionMenu(
-            right,
-            values=["Тёмная", "Светлая"],
-            width=120,
-            command=self._change_theme,
-        )
-        self.theme_box.pack(side="left", padx=(0, 8))
-        self.theme_box.set("Светлая" if theme == "light" else "Тёмная")
-        ctk.CTkButton(
-            right,
-            text="Сохранить",
-            width=100,
-            command=self.save_settings,
-        ).pack(side="left")
+        self.grid_columnconfigure(0, minsize=224)
+        self.grid_columnconfigure(1, weight=1)
+        self.grid_rowconfigure(0, weight=1)
+        self.grid_rowconfigure(1, weight=0)
 
-        self.tabview = ctk.CTkTabview(self)
-        self.tabview.grid(row=1, column=0, sticky="nsew", padx=10, pady=(0, 6))
-        self.tabs: dict[str, BaseTab] = {}
-        for name, tab_class in (("Restorer", RestorerTab), ("Deprotector", DeprotectorTab)):
-            frame = self.tabview.add(name)
-            frame.grid_rowconfigure(0, weight=1)
-            frame.grid_columnconfigure(0, weight=1)
-            tab = tab_class(frame, self)
-            tab.grid(row=0, column=0, sticky="nsew")
-            self.tabs[name] = tab
-
-        controls = ctk.CTkFrame(self)
-        controls.grid(row=2, column=0, sticky="ew", padx=10, pady=(0, 4))
-        controls.grid_columnconfigure(0, weight=1)
-        self.status = ctk.CTkLabel(controls, text="Готово", anchor="w")
-        self.status.grid(row=0, column=0, sticky="ew", padx=8, pady=(6, 2))
-        self.progress = ctk.CTkProgressBar(controls, mode="indeterminate")
-        self.progress.grid(row=1, column=0, sticky="ew", padx=8, pady=(0, 6))
-        self.progress.set(0)
-        self.clear_button = ctk.CTkButton(
-            controls, text="Очистить журнал", width=130, command=self.clear_log
-        )
-        self.clear_button.grid(row=0, column=1, rowspan=2, padx=8, pady=6)
-
-        self.log = ctk.CTkTextbox(self, height=150, wrap="word")
-        self.log.grid(row=3, column=0, sticky="nsew", padx=10, pady=(0, 10))
-        self.log.configure(state="disabled")
+        self._build_sidebar()
+        self._build_main()
+        self._build_statusbar()
 
         self._apply_settings()
         self._restore_geometry()
         self.bind_all("<Control-s>", lambda _event: self.save_settings())
         self.bind_all("<Control-Key-1>", lambda _event: self._goto_tab("Restorer"))
         self.bind_all("<Control-Key-2>", lambda _event: self._goto_tab("Deprotector"))
+        self.bind_all("<Control-Key-3>", lambda _event: self._goto_tab("Настройки"))
 
-        self._queue: queue.Queue = queue.Queue()
-        self._busy = False
-        self._last_output: Path | None = None
-        self._dnd_ready = False
         if TkinterDnD is not None and getattr(self, "TkdndVersion", None):
             try:
                 self.drop_target_register(DND_FILES)
@@ -603,25 +998,326 @@ class ToolkitApp(_Root):
         self.protocol("WM_DELETE_WINDOW", self._on_close)
         self.after(100, self._poll)
 
+    def _build_sidebar(self) -> None:
+        sidebar = ctk.CTkFrame(self, fg_color=COLORS["sidebar"], corner_radius=0, width=224)
+        sidebar.grid(row=0, column=0, sticky="nsew")
+        sidebar.grid_propagate(False)
+        sidebar.grid_columnconfigure(0, weight=1)
+        sidebar.grid_rowconfigure(2, weight=1)
+        self.sidebar = sidebar
+
+        brand = ctk.CTkFrame(sidebar, fg_color="transparent", corner_radius=0)
+        brand.grid(row=0, column=0, sticky="ew", padx=16, pady=(16, 12))
+        brand.grid_columnconfigure(0, weight=1)
+        ctk.CTkLabel(
+            brand,
+            text="WARCRAFT III",
+            anchor="w",
+            text_color=COLORS["muted"],
+            font=_font(10, "bold"),
+        ).grid(row=0, column=0, sticky="w")
+        ctk.CTkLabel(
+            brand,
+            text="Toolkit",
+            anchor="w",
+            text_color=COLORS["text_strong"],
+            font=_font(18, "bold"),
+        ).grid(row=1, column=0, sticky="w", pady=(1, 0))
+        ctk.CTkFrame(sidebar, height=1, fg_color=COLORS["border"], corner_radius=0).grid(
+            row=1, column=0, sticky="ew"
+        )
+
+        nav = ctk.CTkFrame(sidebar, fg_color="transparent", corner_radius=0)
+        nav.grid(row=2, column=0, sticky="new", pady=(10, 0))
+        nav.grid_columnconfigure(0, weight=1)
+        self.nav_buttons: dict[str, ctk.CTkButton] = {}
+        for index, name in enumerate(("Restorer", "Deprotector", "Настройки")):
+            button = ctk.CTkButton(
+                nav,
+                text=name,
+                command=lambda page=name: self._goto_tab(page),
+                anchor="w",
+                height=38,
+                corner_radius=0,
+                border_width=0,
+                border_spacing=12,
+                fg_color="transparent",
+                hover_color=COLORS["nav_hover"],
+                text_color=COLORS["text"],
+                font=_font(13),
+            )
+            button.grid(row=index, column=0, sticky="ew")
+            self.nav_buttons[name] = button
+
+        footer = ctk.CTkFrame(sidebar, fg_color="transparent", corner_radius=0)
+        footer.grid(row=3, column=0, sticky="sew", padx=16, pady=14)
+        footer.grid_columnconfigure(0, weight=1)
+        ctk.CTkFrame(footer, height=1, fg_color=COLORS["border"], corner_radius=0).grid(
+            row=0, column=0, sticky="ew", pady=(0, 10)
+        )
+        ctk.CTkLabel(
+            footer,
+            text="Перетащите карту .w3x или .w3m в поле «Карта .w3x».",
+            anchor="w",
+            justify="left",
+            wraplength=190,
+            text_color=COLORS["muted"],
+            font=_font(11),
+        ).grid(row=1, column=0, sticky="w")
+        ctk.CTkLabel(
+            footer,
+            text=f"Версия {__version__}",
+            anchor="w",
+            text_color=COLORS["muted"],
+            font=_font(11),
+        ).grid(row=2, column=0, sticky="w", pady=(8, 0))
+
+    def _build_main(self) -> None:
+        main = ctk.CTkFrame(self, fg_color=COLORS["window"], corner_radius=0)
+        main.grid(row=0, column=1, sticky="nsew")
+        main.grid_columnconfigure(0, weight=1)
+        main.grid_rowconfigure(1, weight=1)
+        self.main_area = main
+
+        header = ctk.CTkFrame(main, fg_color="transparent", corner_radius=0)
+        header.grid(row=0, column=0, sticky="ew", padx=24, pady=(16, 10))
+        header.grid_columnconfigure(0, weight=1)
+        self.page_title = ctk.CTkLabel(
+            header,
+            text="Restorer",
+            anchor="w",
+            text_color=COLORS["text_strong"],
+            font=_font(20, "bold"),
+        )
+        self.page_title.grid(row=0, column=0, sticky="w")
+        self.page_subtitle = ctk.CTkLabel(
+            header,
+            text="",
+            anchor="w",
+            text_color=COLORS["muted"],
+            font=_font(12),
+        )
+        self.page_subtitle.grid(row=1, column=0, sticky="w", pady=(2, 0))
+        save_button = _button(header, "Сохранить", self.save_settings, width=104, height=30)
+        save_button.grid(row=0, column=1, rowspan=2, sticky="e")
+
+        content = ctk.CTkFrame(main, fg_color="transparent", corner_radius=0)
+        content.grid(row=1, column=0, sticky="nsew", padx=24, pady=(0, 10))
+        content.grid_columnconfigure(0, weight=1)
+        content.grid_rowconfigure(0, weight=1)
+        self.content = content
+
+        self.tabs: dict[str, BaseTab] = {}
+        self.pages: dict[str, ctk.CTkFrame] = {}
+        for name, tab_class in (("Restorer", RestorerTab), ("Deprotector", DeprotectorTab)):
+            tab = tab_class(content, self)
+            tab.grid(row=0, column=0, sticky="nsew")
+            self.tabs[name] = tab
+            self.pages[name] = tab
+        self.settings_tab = SettingsTab(content, self)
+        self.settings_tab.grid(row=0, column=0, sticky="nsew")
+        self.pages["Настройки"] = self.settings_tab
+        for page in self.pages.values():
+            page.grid_remove()
+
+        self._build_panel(main)
+
+    def _build_panel(self, main: ctk.CTkFrame) -> None:
+        panel = ctk.CTkFrame(main, fg_color=COLORS["panel_header"], corner_radius=0)
+        panel.grid(row=2, column=0, sticky="ew")
+        panel.grid_columnconfigure(0, weight=1)
+        self.panel = panel
+        ctk.CTkFrame(panel, height=1, fg_color=COLORS["border"], corner_radius=0).grid(
+            row=0, column=0, columnspan=2, sticky="ew"
+        )
+        panel_header = ctk.CTkFrame(panel, fg_color=COLORS["panel_header"], corner_radius=0)
+        panel_header.grid(row=1, column=0, columnspan=2, sticky="ew", padx=12, pady=(4, 2))
+        panel_header.grid_columnconfigure(0, weight=1)
+        ctk.CTkLabel(
+            panel_header,
+            text="ЖУРНАЛ",
+            anchor="w",
+            text_color=COLORS["muted"],
+            font=_font(10, "bold"),
+        ).grid(row=0, column=0, sticky="w")
+        self.clear_button = ctk.CTkButton(
+            panel_header,
+            text="Очистить",
+            command=self.clear_log,
+            width=80,
+            height=24,
+            corner_radius=2,
+            border_width=0,
+            fg_color="transparent",
+            hover_color=COLORS["button_hover"],
+            text_color=COLORS["button_text"],
+            font=_font(12),
+        )
+        self.clear_button.grid(row=0, column=1, sticky="e", padx=(0, 4))
+        self.hide_panel_button = ctk.CTkButton(
+            panel_header,
+            text="Скрыть",
+            command=self.hide_log_panel,
+            width=70,
+            height=24,
+            corner_radius=2,
+            border_width=0,
+            fg_color="transparent",
+            hover_color=COLORS["button_hover"],
+            text_color=COLORS["button_text"],
+            font=_font(12),
+        )
+        self.hide_panel_button.grid(row=0, column=2, sticky="e")
+
+        self.log = ctk.CTkTextbox(
+            panel,
+            height=170,
+            wrap="word",
+            corner_radius=0,
+            border_width=0,
+            fg_color=COLORS["log"],
+            text_color=COLORS["text"],
+            scrollbar_button_color=COLORS["scrollbar"],
+            scrollbar_button_hover_color=COLORS["scrollbar_hover"],
+            font=_mono(12),
+        )
+        self.log.grid(row=2, column=0, columnspan=2, sticky="ew")
+        self.log.configure(state="disabled")
+
+    def _build_statusbar(self) -> None:
+        statusbar = ctk.CTkFrame(self, fg_color=COLORS["status"], corner_radius=0, height=28)
+        statusbar.grid(row=1, column=0, columnspan=2, sticky="ew")
+        statusbar.grid_propagate(False)
+        statusbar.grid_columnconfigure(0, weight=1)
+        self.statusbar = statusbar
+        self.status = ctk.CTkLabel(
+            statusbar,
+            text="Готово",
+            anchor="w",
+            text_color=COLORS["status_text"],
+            font=_font(12),
+        )
+        self.status.grid(row=0, column=0, sticky="ew", padx=12, pady=4)
+        self.progress = ctk.CTkProgressBar(
+            statusbar,
+            mode="indeterminate",
+            width=120,
+            height=6,
+            corner_radius=3,
+            fg_color=COLORS["status_track"],
+            progress_color="#ffffff",
+        )
+        self.progress.grid(row=0, column=1, sticky="e", padx=(0, 12), pady=11)
+        self.progress.set(0)
+        self.progress.grid_remove()
+        self.log_toggle_button = ctk.CTkButton(
+            statusbar,
+            text="Скрыть журнал",
+            command=self.toggle_log_panel,
+            width=112,
+            height=22,
+            corner_radius=2,
+            border_width=0,
+            fg_color="transparent",
+            hover_color=COLORS["status_hover"],
+            text_color=COLORS["status_text"],
+            font=_font(12),
+        )
+        self.log_toggle_button.grid(row=0, column=2, sticky="e", padx=(0, 8), pady=3)
+
+    def register_action_button(self, button: ctk.CTkButton) -> None:
+        self._action_buttons.append(button)
+
+    def _set_actions_enabled(self, enabled: bool) -> None:
+        state = "normal" if enabled else "disabled"
+        for button in self._action_buttons:
+            try:
+                button.configure(state=state)
+            except Exception:
+                pass
+
+    def setting_bool(self, key: str, default: bool = False) -> bool:
+        mapping = {
+            "show_log": self.settings_tab.log_visible_var,
+            "clear_log_on_run": self.settings_tab.clear_log_on_run_var,
+            "confirm_overwrite": self.settings_tab.confirm_overwrite_var,
+            "open_output_folder": self.settings_tab.open_output_folder_var,
+        }
+        variable = mapping.get(key)
+        if variable is None:
+            return default
+        return bool(variable.get())
+
+    def apply_behavior_settings(self) -> None:
+        self._set_log_visible(self.settings_tab.log_visible_var.get(), sync_settings=False)
+
+    def _set_log_visible(self, visible: bool, *, sync_settings: bool = True) -> None:
+        self._log_visible = bool(visible)
+        if self._log_visible:
+            self.panel.grid()
+        else:
+            self.panel.grid_remove()
+        if hasattr(self, "log_toggle_button"):
+            self.log_toggle_button.configure(
+                text="Скрыть журнал" if self._log_visible else "Показать журнал"
+            )
+        if sync_settings and hasattr(self, "settings_tab"):
+            self.settings_tab.log_visible_var.set(self._log_visible)
+
+    def toggle_log_panel(self) -> None:
+        self._set_log_visible(not self._log_visible)
+
+    def hide_log_panel(self) -> None:
+        self._set_log_visible(False)
+
     def _change_theme(self, value: str) -> None:
-        theme = "light" if value == "Светлая" else "dark"
-        ctk.set_appearance_mode(theme)
-        self.settings.setdefault("gui", {})["theme"] = theme
+        self.change_theme(value)
+
+    def change_theme(self, value: str) -> None:
+        code = LABEL_THEMES.get(value, "dark")
+        ctk.set_appearance_mode(code)
+        self.settings_tab.theme_var.set(THEME_LABELS.get(code, "Тёмная"))
+        self.settings.setdefault("gui", {})["theme"] = code
         self.save_settings(show=False)
 
     def _apply_settings(self) -> None:
+        gui = self.settings.get("gui", {})
         for name, tab in self.tabs.items():
             section = self.settings.get(name.lower(), {})
             if isinstance(section, dict):
                 tab.apply_state(section)
-        last_tab = str(self.settings.get("gui", {}).get("last_tab") or "Restorer")
-        if last_tab in self.tabs:
-            self.tabview.set(last_tab)
+        if isinstance(gui, dict):
+            self.settings_tab.apply_state(gui)
+        last_tab = str(gui.get("last_tab") or "Restorer") if isinstance(gui, dict) else "Restorer"
+        if last_tab not in self.pages:
+            last_tab = "Restorer"
+        self._show_page(last_tab)
+        self._set_log_visible(bool(self.settings_tab.log_visible_var.get()), sync_settings=False)
+
+    def _show_page(self, name: str) -> None:
+        if name not in self.pages:
+            return
+        self.current_page = name
+        for page_name, page in self.pages.items():
+            if page_name == name:
+                page.grid()
+            else:
+                page.grid_remove()
+        for button_name, button in self.nav_buttons.items():
+            active = button_name == name
+            button.configure(
+                fg_color=COLORS["nav_active"] if active else "transparent",
+                text_color=COLORS["text_strong"] if active else COLORS["text"],
+            )
+        title, subtitle = PAGE_INFO.get(name, (name, ""))
+        self.page_title.configure(text=title)
+        self.page_subtitle.configure(text=subtitle)
 
     def _collect_settings(self) -> None:
         gui = self.settings.setdefault("gui", {})
         gui["geometry"] = self.geometry()
-        gui["last_tab"] = self.tabview.get()
+        gui["last_tab"] = self.current_page
+        gui.update(self.settings_tab.state())
         for name, tab in self.tabs.items():
             self.settings[name.lower()] = tab.state()
 
@@ -638,6 +1334,23 @@ class ToolkitApp(_Root):
         if show:
             self.append_log(f"Настройки сохранены: {CONFIG_PATH}")
 
+    def reset_geometry(self) -> None:
+        self.settings.setdefault("gui", {})["geometry"] = ""
+        self.geometry("1180x800")
+        self.status.configure(text="Положение окна сброшено")
+        self.append_log("Положение окна сброшено.")
+
+    def clear_path_history(self) -> None:
+        if not messagebox.askyesno(
+            "Очистить историю?",
+            "Удалить сохранённую историю путей? Поля вкладок останутся как есть.",
+        ):
+            return
+        self.settings.setdefault("gui", {})["path_history"] = {}
+        self.save_settings(show=False)
+        self.status.configure(text="История путей очищена")
+        self.append_log("История путей очищена.")
+
     def _restore_geometry(self) -> None:
         geometry = str(self.settings.get("gui", {}).get("geometry") or "")
         match = re.fullmatch(r"(\d+)x(\d+)([+-]\d+)([+-]\d+)", geometry)
@@ -645,8 +1358,8 @@ class ToolkitApp(_Root):
             return
         width, height, x, y = (int(value) for value in match.groups())
         screen_w, screen_h = self.winfo_screenwidth(), self.winfo_screenheight()
-        width = max(900, min(width, screen_w - 40))
-        height = max(650, min(height, screen_h - 90))
+        width = max(940, min(width, screen_w - 40))
+        height = max(640, min(height, screen_h - 90))
         x = max(0, min(x, screen_w - width))
         y = max(0, min(y, screen_h - height))
         self.geometry(f"{width}x{height}+{x}+{y}")
@@ -667,8 +1380,8 @@ class ToolkitApp(_Root):
         history[key] = [value] + values[:9]
 
     def _goto_tab(self, name: str) -> None:
-        if name in self.tabs:
-            self.tabview.set(name)
+        if name in self.pages:
+            self._show_page(name)
 
     def _register_drop_targets(self) -> None:
         for tab in self.tabs.values():
@@ -687,7 +1400,9 @@ class ToolkitApp(_Root):
         for path in paths:
             candidate = Path(path.strip("{}"))
             if candidate.suffix.lower() in {".w3x", ".w3m"}:
-                target = tab or self.tabs.get(self.tabview.get())
+                target = tab or self.tabs.get(self.current_page)
+                if target is None:
+                    target = self.tabs.get("Restorer")
                 if target:
                     target.set_map(str(candidate))
                 return
@@ -711,15 +1426,22 @@ class ToolkitApp(_Root):
         self.log.delete("1.0", "end")
         self.log.configure(state="disabled")
 
+    def _prepare_job(self, name: str) -> None:
+        self._busy = True
+        self._last_output = None
+        self._set_actions_enabled(False)
+        self.status.configure(text=f"{name}: выполняется…")
+        self.progress.grid()
+        self.progress.start()
+        if self.setting_bool("clear_log_on_run", True):
+            self.clear_log()
+        self.append_log(f"=== {name} ===")
+
     def start_job(self, name: str, runner) -> None:
         if self._busy:
             messagebox.showinfo("Подождите", "Сейчас уже выполняется другая операция.")
             return
-        self._busy = True
-        self._last_output = None
-        self.status.configure(text=f"{name}: выполняется…")
-        self.progress.start()
-        self.append_log(f"=== {name} ===")
+        self._prepare_job(name)
         thread = threading.Thread(target=self._worker, args=(runner,), daemon=True)
         thread.start()
 
@@ -730,6 +1452,88 @@ class ToolkitApp(_Root):
         except Exception as error:
             self._queue.put(("error", (error, traceback.format_exc())))
 
+    def start_maintenance(self, title: str, command, success_text: str) -> None:
+        if self._busy:
+            messagebox.showinfo("Подождите", "Сейчас уже выполняется другая операция.")
+            return
+        self._prepare_job(title)
+        thread = threading.Thread(
+            target=self._maintenance_worker,
+            args=(command, success_text),
+            daemon=True,
+        )
+        thread.start()
+
+    def _maintenance_worker(self, command, success_text: str) -> None:
+        try:
+            env = os.environ.copy()
+            env["PYTHONUTF8"] = "1"
+            env["PYTHONIOENCODING"] = "utf-8"
+            flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+            process = subprocess.Popen(
+                command,
+                cwd=str(_project_root()),
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                bufsize=1,
+                env=env,
+                creationflags=flags,
+            )
+            if process.stdout is not None:
+                for line in process.stdout:
+                    text = line.rstrip()
+                    if text:
+                        self._queue.put(("log", text))
+            code = process.wait()
+            self._queue.put(("maintenance_done", (code, success_text)))
+        except Exception as error:
+            self._queue.put(("error", (error, traceback.format_exc())))
+
+    def run_integrity_check(self) -> None:
+        script = _project_root() / "tools" / "integrity.py"
+        if not script.is_file():
+            messagebox.showerror("Проверка целостности", f"Не найден файл проверки:\n{script}")
+            return
+        self.start_maintenance(
+            "Проверка целостности",
+            [sys.executable, "-u", str(script)],
+            "Проверка целостности пройдена.",
+        )
+
+    def run_create_shortcut(self) -> None:
+        batch = _project_root() / "Создать_ярлык.bat"
+        if not batch.is_file():
+            messagebox.showerror("Создание ярлыка", f"Не найден файл:\n{batch}")
+            return
+        command = f'cmd /d /s /c ""{batch}" --no-pause"'
+        self.start_maintenance(
+            "Создание ярлыка",
+            command,
+            "Ярлык Warcraft III Toolkit создан на рабочем столе.",
+        )
+
+    def run_install_dependencies(self) -> None:
+        requirements = _project_root() / "requirements.txt"
+        if not requirements.is_file():
+            messagebox.showerror("Зависимости", f"Не найден файл:\n{requirements}")
+            return
+        self.start_maintenance(
+            "Установка зависимостей",
+            [
+                sys.executable,
+                "-m",
+                "pip",
+                "install",
+                "--disable-pip-version-check",
+                "-r",
+                str(requirements),
+            ],
+            "Зависимости установлены.",
+        )
+
     def _poll(self) -> None:
         try:
             while True:
@@ -738,6 +1542,9 @@ class ToolkitApp(_Root):
                     self.append_log(payload)
                 elif kind == "done":
                     self._finish(payload)
+                elif kind == "maintenance_done":
+                    code, success_text = payload
+                    self._finish_maintenance(code, success_text)
                 elif kind == "error":
                     error, details = payload
                     self._fail(error, details)
@@ -746,30 +1553,56 @@ class ToolkitApp(_Root):
         if self.winfo_exists():
             self.after(100, self._poll)
 
-    def _finish(self, result) -> None:
+    def _complete_job(self) -> None:
         self._busy = False
+        self._set_actions_enabled(True)
         self.progress.stop()
         self.progress.set(0)
+        self.progress.grid_remove()
+
+    def _finish(self, result) -> None:
+        self._complete_job()
         output = getattr(result, "output", None)
         if output is not None:
             self._last_output = Path(output)
             self.status.configure(text=f"Готово: {output}")
             self.append_log(f"Результат: {output}")
-            tab = self.tabs.get(self.tabview.get())
-            if tab is not None:
-                self.remember_path(f"{tab.history_prefix}.out", str(output))
+            if self.current_page in self.tabs:
+                self.remember_path(f"{self.tabs[self.current_page].history_prefix}.out", str(output))
+            if self.setting_bool("open_output_folder"):
+                self._open_folder(Path(output).parent)
         else:
             self.status.configure(text="Готово")
             self.append_log("Готово.")
         for note in getattr(result, "notes", []) or []:
             self.append_log(f"Примечание: {note}")
 
+    def _finish_maintenance(self, code: int, success_text: str) -> None:
+        self._complete_job()
+        if code == 0:
+            self.status.configure(text=success_text)
+            self.append_log(success_text)
+            return
+        message = f"Операция завершилась с кодом {code}."
+        self.status.configure(text=message)
+        self.append_log(message)
+        self._set_log_visible(True)
+        messagebox.showerror("Обслуживание", message)
+
+    def _open_folder(self, folder: Path) -> None:
+        startfile = getattr(os, "startfile", None)
+        if startfile is None:
+            return
+        try:
+            startfile(str(folder))
+        except OSError as error:
+            self.append_log(f"Не удалось открыть папку {folder}: {error}")
+
     def _fail(self, error: Exception, details: str) -> None:
-        self._busy = False
-        self.progress.stop()
-        self.progress.set(0)
+        self._complete_job()
         self.status.configure(text=f"Ошибка: {error}")
         self.append_log(details)
+        self._set_log_visible(True)
         messagebox.showerror("Ошибка", str(error))
 
 

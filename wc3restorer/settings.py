@@ -31,6 +31,10 @@ DEFAULT_CONFIG = {
         "theme": "dark",
         "geometry": "",
         "last_tab": "Restorer",
+        "show_log": True,
+        "clear_log_on_run": True,
+        "confirm_overwrite": True,
+        "open_output_folder": False,
         "path_history": {},
     },
     "restorer": {

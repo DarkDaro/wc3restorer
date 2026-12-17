@@ -3,6 +3,10 @@
     "theme": "dark",
     "geometry": "",
     "last_tab": "Restorer",
+    "show_log": true,
+    "clear_log_on_run": true,
+    "confirm_overwrite": true,
+    "open_output_folder": false,
     "path_history": {}
   },
   "restorer": {
