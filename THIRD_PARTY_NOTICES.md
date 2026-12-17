@@ -4,9 +4,9 @@
 
 В каталоге `_vendor/` поставляются:
 
-- `StormLib.dll` — Windows x64, версия файла `9.26.0.3`;
-- `StormLib.h` — заголовок StormLib;
-- `History.txt` — история версий StormLib.
+- `StormLib.dll`: Windows x64, версия файла `9.26.0.3`;
+- `StormLib.h`: заголовок StormLib;
+- `History.txt`: история версий StormLib.
 
 StormLib распространяется по лицензии MIT:
 

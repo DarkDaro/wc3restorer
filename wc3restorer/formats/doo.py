@@ -1,4 +1,4 @@
-"""war3mapUnits.doo — пустой файл юнитов со стартовыми позициями."""
+"""war3mapUnits.doo: пустой файл юнитов со стартовыми позициями."""
 
 from __future__ import annotations
 

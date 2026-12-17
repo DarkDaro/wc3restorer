@@ -168,7 +168,7 @@ def build_parser() -> argparse.ArgumentParser:
     restore.add_argument("--dictionary", action="append", help="свой список имён (можно несколько)")
     restore.add_argument("--script", action="store_true", help="разобрать war3map.j и пересобрать war3map.wtg/wct")
     restore.add_argument("--no-rename", action="store_true", help="не переименовывать функции и переменные")
-    restore.add_argument("--split-functions", action="store_true", help="каждая функция — отдельный script-триггер")
+    restore.add_argument("--split-functions", action="store_true", help="каждая функция: отдельный script-триггер")
     restore.add_argument("--names", help="JSON-словарь имён: старом_имени -> новое")
     restore.add_argument("--quiet", action="store_true", help="печатать только итог")
     restore.set_defaults(func=cmd_restore)

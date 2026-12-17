@@ -100,7 +100,7 @@ class MetaProperty:
 
     @property
     def key(self) -> str:
-        """Ключ поля: для Profile регистр не важен, для SLK — как в таблице."""
+        """Ключ поля: для Profile регистр не важен, для SLK учитывается как в таблице."""
         return self.field.upper() if self.file.upper() == "PROFILE" else self.field
 
 

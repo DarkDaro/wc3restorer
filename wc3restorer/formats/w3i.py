@@ -1,4 +1,4 @@
-"""war3map.w3i — информация о карте."""
+"""war3map.w3i: информация о карте."""
 
 from __future__ import annotations
 

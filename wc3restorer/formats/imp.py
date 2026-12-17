@@ -1,4 +1,4 @@
-"""war3map.imp — таблица импортированных файлов."""
+"""war3map.imp: таблица импортированных файлов."""
 
 from __future__ import annotations
 
