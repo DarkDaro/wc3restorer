@@ -1,0 +1,35 @@
+{
+  "gui": {
+    "theme": "dark",
+    "geometry": "",
+    "last_tab": "Restorer",
+    "path_history": {}
+  },
+  "restorer": {
+    "map": "",
+    "out": "",
+    "workdir": "",
+    "data": "",
+    "names": "",
+    "script": false,
+    "split_functions": false,
+    "no_rename": false
+  },
+  "deprotector": {
+    "map": "",
+    "out": "",
+    "workdir": "",
+    "no_inline": true,
+    "no_scan": false,
+    "keep_als": false,
+    "no_patch_w3i": false,
+    "no_imp": false,
+    "no_script": false,
+    "rename_reserved": false,
+    "rename_globals": false,
+    "no_indent": false,
+    "no_doo": false,
+    "no_dummy_doo": false,
+    "listfile": false
+  }
+}
