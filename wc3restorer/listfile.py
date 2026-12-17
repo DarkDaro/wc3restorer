@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import re
 from pathlib import Path
 
@@ -45,7 +46,8 @@ STANDARD_NAMES = [
 ]
 
 DEFAULT_LISTFILE_DIRS = [
-    Path(r"C:\OpenCode\w3map_Restorer\w3map Restorer\ListFiles"),
+    Path(__file__).resolve().parent.parent / "ListFiles",
+    Path(__file__).resolve().parent.parent / "listfiles",
 ]
 
 _TEXT_SUFFIXES = (b".mdl", b".mdx", b".blp")
@@ -83,10 +85,28 @@ def load_dictionaries(paths) -> list[str]:
 
 
 def default_dictionaries() -> list[Path]:
+    folders: list[Path] = []
+    env = os.environ.get("WC3_TOOLKIT_LISTFILES")
+    if env:
+        folders.extend(Path(part).expanduser() for part in env.split(os.pathsep) if part)
+    folders.extend(DEFAULT_LISTFILE_DIRS)
+
     found: list[Path] = []
-    for folder in DEFAULT_LISTFILE_DIRS:
-        if folder.is_dir():
-            found.extend(sorted(folder.glob("*.txt")))
+    seen: set[Path] = set()
+    single = os.environ.get("WC3_TOOLKIT_LISTFILE")
+    if single:
+        path = Path(single).expanduser()
+        if path.is_file():
+            found.append(path)
+            seen.add(path)
+    for folder in folders:
+        if folder in seen or not folder.is_dir():
+            continue
+        seen.add(folder)
+        for path in sorted(folder.glob("*.txt")):
+            if path not in seen:
+                found.append(path)
+                seen.add(path)
     return found
 
 

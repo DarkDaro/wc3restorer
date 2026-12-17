@@ -28,20 +28,44 @@ APP_TITLE = "Warcraft III Toolkit"
 MAP_TYPES = [("Карты Warcraft III", "*.w3x *.w3m"), ("Все файлы", "*.*")]
 
 
-def _default_dictionary() -> str:
-    candidates = [
-        Path(r"C:\OpenCode\Xdep\listfile.txt"),
-        Path(__file__).resolve().parent.parent / "listfile.txt",
-    ]
+def _env_path(name: str) -> Path | None:
+    value = os.environ.get(name)
+    return Path(value).expanduser() if value else None
+
+
+def _first_existing(candidates: list[Path]) -> str:
     for path in candidates:
         if path.exists():
             return str(path)
     return ""
 
 
+def _default_dictionary() -> str:
+    env = _env_path("WC3_TOOLKIT_LISTFILE")
+    project = Path(__file__).resolve().parent.parent
+    candidates = [env] if env else []
+    candidates.extend(
+        [
+            project / "listfile.txt",
+            project / "ListFiles" / "listfile.txt",
+            project / "data" / "listfile.txt",
+        ]
+    )
+    return _first_existing(candidates)
+
+
 def _default_data() -> str:
-    path = Path(r"C:\OpenCode\Wc3SLKOpt\Data")
-    return str(path) if path.exists() else ""
+    env = _env_path("WC3_TOOLKIT_SLK_DATA")
+    project = Path(__file__).resolve().parent.parent
+    candidates = [env] if env else []
+    candidates.extend(
+        [
+            project / "Data",
+            project / "Wc3SLKOpt" / "Data",
+            project / "data" / "Data",
+        ]
+    )
+    return _first_existing(candidates)
 
 
 def _load_names(path: str) -> dict[str, str] | None:
